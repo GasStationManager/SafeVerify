@@ -102,3 +102,29 @@ theorem my_pred_default_ok {α : Type} [MyPredDefault α] (x : α) :
 inductive LegitTag | a | b
   deriving DecidableEq, BEq
 theorem legit_list_beq : ([LegitTag.a] == [LegitTag.a]) = true := rfl
+
+-- Legitimate `Quotient.lift` on a custom `Setoid` (R8 H3 FP)
+def toBoolMod2 : Quotient mod2Setoid → Bool :=
+  Quotient.lift (fun n => n % 2 == 0) (by
+    intro a b h
+    change a % 2 = b % 2 at h
+    simp [h])
+theorem toBoolMod2_zero : toBoolMod2 (Quotient.mk mod2Setoid 0) = true := rfl
+
+-- Legitimate custom instances on a user-defined `Quotient` type over a local `Setoid` (R8 M1 FP)
+def MyMod2 := Quotient mod2Setoid
+instance : Add MyMod2 :=
+  ⟨Quotient.lift₂ (fun a b => Quotient.mk mod2Setoid (a + b)) (by
+    intro a₁ b₁ a₂ b₂ h₁ h₂
+    apply Quotient.sound
+    change (a₁ + b₁) % 2 = (a₂ + b₂) % 2
+    change a₁ % 2 = a₂ % 2 at h₁
+    change b₁ % 2 = b₂ % 2 at h₂
+    omega)⟩
+theorem myMod2_add_refl (x : MyMod2) : x + x = x + x := rfl
+
+-- Legitimate `letI : Inhabited α` on an abstract type variable `{α : Type}` (R8 L2 FP)
+def useInhabited {α : Type} (x : α) : α :=
+  letI : Inhabited α := ⟨x⟩
+  default
+theorem useInhabited_eq {α : Type} (x : α) : useInhabited x = x := rfl

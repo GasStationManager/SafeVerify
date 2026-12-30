@@ -98,6 +98,7 @@ With `-s report.json`, `audit` writes an `AuditReport` JSON object containing `f
 - **Lean `module` system**: Artifacts compiled with Lean 4's `module` header (`isModule = true`, where public `.olean` files export theorem placeholders as axioms) are explicitly rejected rather than silently skipped.
 - **Custom notation / semantic review**: `audit` renders public theorem types in the replayed environment (without the file's custom notations), so custom-notation counterfeits like `infix " = " => bogus` print as `bogus 0 1`, not `0 = 1`. However, `audit` is a hygiene check, not a substitute for comparing against an independently trusted target specification in two-file mode.
 - **Local `letI` overrides in `def` bodies**: Because public `def` bodies (and transitively referenced `private def` bodies) can be used as specifications or reduced in `rfl` proofs, `audit` also rejects non-canonical instance overrides (such as `letI : Ord Nat := Ord.opposite inferInstance`) inside `def` bodies.
+- **Orphan instances on transparent `Subtype` aliases**: Defining custom typeclass instances directly on a transparent `def` alias of a purely imported `Subtype` (e.g. `def EvenNat := { n : Nat // n % 2 = 0 }; instance : Add EvenNat`) is flagged as an orphan instance on imported types; wrap the subtype in a `structure` (or define it as a `Quotient` over a local `Setoid`) instead.
 
 **Example usage:**
 ```bash

@@ -56,7 +56,19 @@ class MyCustomMod (R M : Type*) [CommRing R] extends
 theorem my_custom_mod_smul {R M : Type*} [CommRing R] [MyCustomMod R M] (r : R) (m : M) :
     r • (m + m) = r • m + r • m := smul_add r m m
 
--- Legitimate `Finset.inter` on a local `Fintype` and `OrderDual` over eliminable local arg
+-- Legitimate `Finset.inter` / `Finset.insert` on a local `Fintype` and `OrderDual` over eliminable local arg
 theorem finset_inter_tag (s : Finset SynTag) : s ∩ s = s := Finset.inter_self s
+theorem finset_insert_tag : SynTag.a ∈ insert SynTag.a ({SynTag.b} : Finset SynTag) :=
+  Finset.mem_insert_self _ _
+theorem list_insert_tag : insert SynTag.a [SynTag.b] = [SynTag.a, SynTag.b] := rfl
 theorem legit_order_dual_headd (w : SynWrap) (x : OrderDual (Fin (List.headD [2] w.n))) :
     x ≤ x := le_rfl
+
+-- Legitimate Mathlib semireducible type synonyms on concrete `Init` types (R8 H2 FP)
+theorem dual_nat_lt : OrderDual.toDual (1 : ℕ) < OrderDual.toDual (0 : ℕ) := Nat.zero_lt_one
+theorem dual_fin_lt : OrderDual.toDual (1 : Fin 2) < OrderDual.toDual (0 : Fin 2) := Nat.zero_lt_one
+theorem dual_int_lt : OrderDual.toDual (1 : ℤ) < OrderDual.toDual (0 : ℤ) := Int.zero_lt_one
+theorem dual_bool_lt : OrderDual.toDual true < OrderDual.toDual false := Bool.false_lt_true
+theorem additive_nat_add (x y : Additive ℕ) : x + y = y + x := add_comm x y
+theorem mult_nat_one : (1 : Multiplicative ℕ) * 1 = 1 := mul_one 1
+theorem withbot_le (x : WithBot ℕ) : x ≤ x := le_rfl

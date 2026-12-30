@@ -242,12 +242,16 @@ main() {
         "CombinatorAlias|fail|nonCanonicalInstance|" \
         "ListHeadDAlias|fail|nonCanonicalInstance,pwn_headd,pwn_arr_getd,pwn_opt_elim,pwn_nested_headd|" \
         "ListBeqOverride|fail|unexpectedInstanceForImportedTypes,list_beq_always_true|" \
+        "BareCarrierBypass|fail|unexpectedInstanceForImportedTypes,insert_eq_empty,insert_list_empty,mat_opaque_one,list_opaque_one|" \
+        "TwoStepElimBypass|fail|nonCanonicalInstance,pwn_hid_prod_zero_eq_one,pwn_hid_prod_add_eq_zero,pwn_hid_prod_lt|" \
         "AppliedHeadAlias|fail|nonCanonicalInstance|" \
         "HolderProjOverride|fail|nonCanonicalInstance|" \
         "FlatCtorSpoof|fail|nonCanonicalInstance|" \
         "StructHelperSpoof|fail|unexpectedInstanceForImportedTypes|" \
         "StructToMkBypass|fail|unexpectedInstanceForImportedTypes,S.toMk,S.toAdd|" \
+        "DefaultHelperBypass|fail|nonCanonicalInstance,zero_eq_one_default,add_eq_zero_default,pwn_eta_toadd,pwn_s_toone,pwn_genuine_default|" \
         "HigherOrderComp|fail|nonCanonicalInstance|" \
+        "HigherOrderNonCtor|fail|nonCanonicalInstance,revOrd,pwn_direct_ord,revLT,pwn_direct_dual,pwn_direct_add,pwn_direct_one_eq_zero|" \
         "PartialClassCtor|fail|nonCanonicalInstance,mkNatOfNat,mkOne,fakeOne|" \
         "PolyTypeOverride|fail|nonCanonicalInstance|" \
         "PolyMathlibOverride|fail|nonCanonicalInstance|" \

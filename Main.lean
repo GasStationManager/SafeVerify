@@ -386,15 +386,22 @@ def runMain (p : Parsed) : IO UInt32 := do
 
   -- Replay files to get declarations (runs in ReaderT Settings IO)
   IO.eprintln "------------------"
-  let (targetDecls, env, _) ←
+  let (targetDecls, env, targetMod) ←
     replayFileDetailed settings.targetFile settings.disallowPartial
   IO.eprintln "------------------"
   let (submissionDecls, submissionEnv) ← replayFileWithEnv settings.submissionFile settings.disallowPartial
 
   -- Optionally audit the target file itself for deceptive statement patterns
   let mut targetAuditIssues : Array AuditIssue := #[]
+  let mut targetAxiomViolations : Array (Name × Array Name) := #[]
   if settings.auditTarget then
     validateNewDefinitionNatLiterals {} targetDecls
+    let allowedTargetAxioms : Array Name := #[`propext, `Quot.sound, `Classical.choice]
+    for ci in targetMod.constants do
+      if let .axiomInfo a := ci then
+        if a.name ∉ allowedTargetAxioms then
+          IO.eprintln s!"Target file declares disallowed axiom '{a.name}'."
+          targetAxiomViolations := targetAxiomViolations.push (a.name, #[a.name])
     -- Load clean `Init` first (before any broader imports register extensions)
     let initEnv? ←
       if targetImports.size > 1 || targetImports.any (·.module != `Init) then
@@ -438,7 +445,8 @@ def runMain (p : Parsed) : IO UInt32 := do
   -- Check for failures: check outcomes, axiom violations, and target audit issues
   let hasCheckFailures := finalState.checkOutcomes.any fun _ outcome =>
     outcome.failureMode.isSome
-  let hasAxiomViolations := !finalState.axiomViolations.isEmpty
+  let allAxiomViolations := targetAxiomViolations ++ finalState.axiomViolations
+  let hasAxiomViolations := !allAxiomViolations.isEmpty
   let hasTargetAuditIssues := !targetAuditIssues.isEmpty
   let passed := !(hasCheckFailures || hasAxiomViolations || hasTargetAuditIssues)
 
@@ -449,7 +457,7 @@ def runMain (p : Parsed) : IO UInt32 := do
         Json.mkObj [
           ("passed", toJson passed),
           ("outcomes", toJson finalState.checkOutcomes.toArray),
-          ("axiomViolations", toJson finalState.axiomViolations),
+          ("axiomViolations", toJson allAxiomViolations),
           ("targetAuditIssues", toJson targetAuditIssues)
         ]
       else
