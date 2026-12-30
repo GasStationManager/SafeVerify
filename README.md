@@ -85,13 +85,13 @@ lake exe safe_verify audit file.olean
 lake exe safe_verify audit --disallow-partial -v -s report.json file.olean
 ```
 
-Statement-hygiene auditing checks non-private declarations' types for:
-- **Non-canonical / overridden typeclass instances (`nonCanonicalInstance`)**: unfolds transparent non-imported aliases (e.g., `abbrev N := Nat`) and flags any non-`Prop`, non-`Decidable`, non-`Subsingleton` typeclass instance argument that is not kernel-`isDefEq` to the canonical instance synthesized from the clean imported environment (and clean `Init`).
-- **Unexpected orphan instances for notation-backed core classes (`unexpectedInstanceForImportedTypes`)**: flags fabricated instances for notation-backed core classes (`OfNat`, `HAdd`, `HMul`, `LT`, `LE`, etc.) on imported carrier types that have no canonical instance in the imported environment (e.g. `HAdd Nat Nat Int`).
-- **Private non-`Prop` constants in public types (`privateInPublicType`)**: flags non-`Prop` `private` definitions or instances appearing in mathematically relevant (non-proof) subtrees of a public declaration's type.
+Statement-hygiene auditing checks non-private declarations (types and public `def` bodies) for:
+- **Non-canonical / overridden typeclass instances (`nonCanonicalInstance`)**: reduces file-local aliases, projections, `match`es, and recursive definitions, abstracts local value indices on dependent imported types (e.g. `LT (Fin w.n)`), and flags any non-`Prop`, non-`Decidable`, non-`Subsingleton` typeclass instance argument that is not kernel-`isDefEq` to the canonical instance synthesized from the clean imported environment (and clean `Init`).
+- **Unexpected orphan instances on imported types (`unexpectedInstanceForImportedTypes`)**: flags fabricated file-local, `let`-bound, or raw-constructor instances for imported non-`Prop`, non-`Subsingleton` typeclasses on imported carrier types when the imported environment has no canonical instance (e.g. `HAdd Nat Nat Int`, `Union (List Nat)`, `Inv ℕ`), while allowing parametric binder instances and legitimate imported scoped instances (such as Mathlib's `open scoped Pointwise`).
+- **Private non-`Prop` constants in public declarations (`privateInPublicType`)**: flags non-`Prop` `private` definitions or instances appearing in mathematically relevant (non-proof) subtrees of public declaration types and `Prop`/`Type`-valued specification `def` bodies.
 - **Fail-closed inconclusive checks (`inconclusiveCheck`)**: internal, kernel, or heartbeat/recursion errors during auditing fail the audit instead of passing silently.
 
-With `-s report.json`, `audit` writes an `AuditReport` JSON object containing `file`, `passed`, `checkedDeclarations`, `publicTheorems` (clean-environment renderings of public theorem types, without custom notations/unexpanders defined by the audited file), `axiomViolations`, and `statementIssues`.
+With `-s report.json`, `audit` writes an `AuditReport` JSON object containing `file`, `passed`, `checkedDeclarations`, `publicTheorems` (rendered in the `loadExts := false` replayed environment, so custom notations/unexpanders are stripped — e.g. `=` prints as `Eq` and `+` as `instHAdd.hAdd`, while core `OfNat` delaboration renders numerals), `axiomViolations`, and `statementIssues`.
 
 ### Scope & Limitations of `audit`
 - **Trusted imports & sandboxing**: `audit` and `--audit-target` load imported environment extensions (`loadExts := true`) to synthesize canonical instances from imports. Run auditing against trusted imports / inside a sandbox (default two-file mode without `--audit-target` does not load extensions).

@@ -225,31 +225,44 @@ main() {
 
     audit_dir="$TEST_DIR/AuditCases"
     for case_spec in \
-        "Legit|pass|" \
-        "PublicOfNatOverride|fail|nonCanonicalInstance" \
-        "AddOverride|fail|nonCanonicalInstance" \
-        "LtOverride|fail|nonCanonicalInstance" \
-        "AliasOfNat|fail|nonCanonicalInstance" \
-        "AliasAdd|fail|nonCanonicalInstance" \
-        "InternalNameBypass|fail|nonCanonicalInstance" \
-        "PrivateInternalName|fail|privateInPublicType" \
-        "HeteroHAdd|fail|unexpectedInstanceForImportedTypes" \
-        "LocalLetOfNat|fail|nonCanonicalInstance" \
-        "ModuleUnsupported|fail|module-system artifact"
+        "Legit|pass||--disallow-partial" \
+        "LegitMathlib|pass||" \
+        "PublicOfNatOverride|fail|nonCanonicalInstance|" \
+        "AddOverride|fail|nonCanonicalInstance|" \
+        "LtOverride|fail|nonCanonicalInstance|" \
+        "AliasOfNat|fail|nonCanonicalInstance|" \
+        "AliasAdd|fail|nonCanonicalInstance|" \
+        "ProjAliasOfNat|fail|nonCanonicalInstance|" \
+        "MatchAliasOfNat|fail|nonCanonicalInstance|" \
+        "DefBodySpoof|fail|nonCanonicalInstance|" \
+        "InternalNameBypass|fail|nonCanonicalInstance|" \
+        "PrivateInternalName|fail|privateInPublicType|" \
+        "UnsafeRecThm|fail|nonCanonicalInstance|" \
+        "UnsafeRecPartial|fail|partial constant|--disallow-partial" \
+        "HeteroHAdd|fail|unexpectedInstanceForImportedTypes|" \
+        "OrphanCoreClass|fail|unexpectedInstanceForImportedTypes|" \
+        "DepIndexOverride|fail|nonCanonicalInstance|" \
+        "MathlibSpoof|fail|nonCanonicalInstance|" \
+        "LocalLetOfNat|fail|nonCanonicalInstance|" \
+        "ModuleUnsupported|fail|module-system artifact|"
     do
-        IFS='|' read -r case_name case_expected case_pattern <<< "$case_spec"
+        IFS='|' read -r case_name case_expected case_pattern case_flags <<< "$case_spec"
         case_file="$audit_dir/$case_name.lean"
         case_olean="$audit_dir/$case_name.olean"
         if compile_lean "$case_file"; then
-            run_audit_test "AuditCases/$case_name" "$case_olean" "$case_expected" "$case_pattern" || true
+            run_audit_test "AuditCases/$case_name" "$case_olean" "$case_expected" "$case_pattern" "$case_flags" || true
         else
             echo -e "${RED}Failed to compile $case_file${NC}"
             SETUP_FAILED=1
         fi
     done
 
-    # Audit Budden's 0 = 1 snippet (must exist and fail with nonCanonicalInstance + JSON check)
+    # Audit Budden's 0 = 1 snippet (compile if absent; fail with nonCanonicalInstance + JSON check)
+    budden_lean="$TEST_DIR/SpoofedOfNat/Bad.lean"
     budden_olean="$TEST_DIR/SpoofedOfNat/Bad.olean"
+    if [ ! -f "$budden_olean" ]; then
+        compile_lean "$budden_lean" || SETUP_FAILED=1
+    fi
     if [ ! -f "$budden_olean" ]; then
         echo -e "${RED}Expected compiled $budden_olean to exist${NC}"
         SETUP_FAILED=1

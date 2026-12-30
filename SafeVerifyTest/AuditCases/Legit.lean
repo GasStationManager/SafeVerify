@@ -34,3 +34,17 @@ theorem custom_type_ok : (0 : MyUnit) = 1 := rfl
 theorem classical_ite_ok (n : Nat) :
     @ite Nat (n = 0) (Classical.propDecidable (n = 0)) 1 2 =
     @ite Nat (n = 0) (Classical.propDecidable (n = 0)) 1 2 := rfl
+
+-- Custom typeclass extending Add (H2 regression)
+class MyAlgebra (α : Type) extends Add α where zero : α
+theorem my_alg_ok {α : Type} [MyAlgebra α] (x : α) : x + x = x + x := rfl
+
+-- Local [Add Nat] binder alongside explicit canonical instAddNat (M1 regression)
+theorem local_plus_canon [Add Nat] :
+    @HAdd.hAdd Nat Nat Nat (@instHAdd Nat instAddNat) 1 1 = 2 := rfl
+
+-- Ordinary recursive def generating compiler `_unsafe_rec` shim (C3 positive regression)
+def fib : Nat → Nat
+  | 0 => 0
+  | 1 => 1
+  | n + 2 => fib n + fib (n + 1)

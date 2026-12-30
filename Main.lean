@@ -152,11 +152,14 @@ def replayFileDetailed (filePath : System.FilePath) (disallowPartial : Bool) :
     throw <| IO.userError s!"module-system artifact '{filePath}' (isModule=true) is not currently supported: public .olean omits private theorem bodies"
   let baseEnv ← importModules mod.imports {} 0 (loadExts := false)
   IO.eprintln "Finished setting up the environment."
+  let mut modConstMap : HashMap Name ConstantInfo := {}
+  for name in mod.constNames, ci in mod.constants do
+    modConstMap := modConstMap.insert name ci
   let mut newConstants := {}
   for name in mod.constNames, ci in mod.constants do
     if ci.isUnsafe then
       throw <| IO.userError s!"unsafe constant {name} detected"
-    if disallowPartial && ci.isPartial && !isCompilerUnsafeRecName name then
+    if disallowPartial && ci.isPartial && !isCompilerUnsafeRecFor (modConstMap.get? ·) name ci then
       throw <| IO.userError s!"partial constant {name} detected"
     newConstants := newConstants.insert name (sanitizeConstant ci)
   let env ← baseEnv.replay newConstants
@@ -398,6 +401,7 @@ def runMain (p : Parsed) : IO UInt32 := do
   -- Optionally audit the target file itself for deceptive statement patterns
   let mut targetAuditIssues : Array AuditIssue := #[]
   if settings.auditTarget then
+    validateNewDefinitionNatLiterals {} targetDecls
     -- Load clean `Init` first (before any broader imports register extensions)
     let initEnv? ←
       if targetImports.size > 1 || targetImports.any (·.module != `Init) then
