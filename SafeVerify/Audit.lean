@@ -66,18 +66,16 @@ structure AuditReport where
   statementIssues : Array AuditIssue := #[]
 deriving Inhabited, ToJson
 
-/-- Core `Init` combinators/conditionals that `whnfLocal` may unfold when applied to file-local
-constants (while never unfolding semireducible type synonyms like `Matrix`, `OrderDual`, `Lex`,
-`Additive`, `Multiplicative`, `ZMod`, or `SetLike.coe`). -/
-private def transparentInitCombinators : Array Name := #[
-  ``id, ``Function.const, ``Function.comp, ``flip,
-  ``ite, ``dite, ``cond, ``Option.getD, ``Sum.elim
-]
-
 /-- Strip leading `forallE` binders and return the codomain body. -/
 private def forallCodomain : Expr → Expr
   | .forallE _ _ b _ => forallCodomain b
   | e => e
+
+/-- Whether a `forallE` type has at least one binder whose domain is headed by `headConst`. -/
+private def hasBinderOfTypeHead (ty : Expr) (headConst : Name) : Bool :=
+  match ty with
+  | .forallE _ d b _ => d.isAppOf headConst || hasBinderOfTypeHead b headConst
+  | _ => false
 
 /-- Returns `true` iff `(name, ci)` is a compiler-generated `_unsafe_rec` runtime shim for an
 actual non-partial (`safe`) recursive definition `parent` present in `consts` with matching type
@@ -106,10 +104,10 @@ private def isLocalStructure (consts : Name → Option ConstantInfo) (indName : 
   | _ => false
 
 /-- Returns `true` iff `(name, ci)` is a compiler-generated structure/class helper
-(`._flat_ctor`, `._inherited_default`, `.noConfusion`, or parent-class projection `to*` on a
-local single-constructor structure). These declarations are STILL fully audited — this flag
-only permits pure `.cdecl` field packing on abstract `.cdecl` type variables `{R : Type u}`
-when `isSpecOrTypeDef` is `false` (never on `Prop`/`Sort`-returning declarations). -/
+(`._flat_ctor`, `._inherited_default`, `._default`, `.noConfusion`, or a parent-class
+projection taking a receiver of type `parent ...` on a local single-constructor structure).
+These declarations are STILL fully audited — this flag only permits pure `.cdecl` field
+packing (never `OfNat.mk`, never lambdas) on abstract `.cdecl` type variables `{R : Type u}`. -/
 private def isCompilerStructHelperFor (consts : Name → Option ConstantInfo) (name : Name)
     (ci : ConstantInfo) (isSpec : Bool) : Bool :=
   match name, ci with
@@ -122,13 +120,16 @@ private def isCompilerStructHelperFor (consts : Name → Option ConstantInfo) (n
       | _ => false
   | .str (.str parent _) "_inherited_default", .defnInfo d =>
     d.safety == .safe && !isSpec && isLocalStructure consts parent
+  | .str (.str parent _) "_default", .defnInfo d =>
+    d.safety == .safe && isLocalStructure consts parent
   | .str ctor "noConfusion", .defnInfo d =>
     d.safety == .safe &&
       match consts ctor with
       | some (.ctorInfo ctorInfo) => isLocalStructure consts ctorInfo.induct
       | _ => false
-  | .str parent projName, .defnInfo d =>
-    d.safety == .safe && !isSpec && isLocalStructure consts parent && projName.startsWith "to"
+  | .str parent _, .defnInfo d =>
+    d.safety == .safe && !isSpec && isLocalStructure consts parent
+      && hasBinderOfTypeHead d.type parent
   | _, _ => false
 
 /-- Check whether `e` only references constants present in `env` and free variables in `lctx`. -/
@@ -315,97 +316,6 @@ private def isExemptOrSubsingleton (env : Environment) (lctx : LocalContext)
   catch e =>
     return (.error (toString e), ngen)
 
-/-- Check whether `e` is a legitimate unregistered instance expression:
-- A class-typed or `instImplicit` `.cdecl` free variable (e.g. `[MyAlgebra α]` or `(toAdd : Add α)`)
-- A structure projection of a legitimate class binder (or, when `hasAbstractTypeVar` is `true`,
-  a direct / exact-arity projection of a `.cdecl` structure parameter such as `MyHolder.inst`)
-- A registered global/scoped instance combinator in `refEnv` whose non-`Prop`, non-`Decidable`,
-  non-`Subsingleton` `instImplicit` arguments are recursively legitimate. -/
-private partial def isLegitUnregisteredInstance (refEnv : Environment)
-    (registeredInsts : Std.HashSet Name) (lctx : LocalContext)
-    (hasAbstractTypeVar : Bool) (e : Expr) : MetaM Bool := do
-  match e with
-  | .mdata _ inner =>
-    isLegitUnregisteredInstance refEnv registeredInsts lctx hasAbstractTypeVar inner
-  | .fvar id =>
-    match lctx.find? id with
-    | some (.cdecl _ _ _ ty bi _) =>
-      if bi.isInstImplicit then
-        return true
-      match (← whnf ty).getAppFn with
-      | .const c _ => return isClass refEnv c
-      | _ => return false
-    | _ => return false
-  | .proj _ _ struct =>
-    if hasAbstractTypeVar then
-      if let .fvar id := struct then
-        if let some (.cdecl ..) := lctx.find? id then
-          return true
-    isLegitUnregisteredInstance refEnv registeredInsts lctx hasAbstractTypeVar struct
-  | .const c _ =>
-    return registeredInsts.contains c
-  | .app .. =>
-    e.withApp fun fn args => do
-      match fn with
-      | .fvar id =>
-        isLegitUnregisteredInstance refEnv registeredInsts lctx hasAbstractTypeVar (.fvar id)
-      | .const c _ =>
-        if registeredInsts.contains c then
-          let fnType? ←
-            try
-              some <$> inferType fn
-            catch _ =>
-              pure none
-          let some fnType := fnType? | return false
-          let mut curType := fnType
-          for arg in args do
-            curType ← whnf curType
-            match curType with
-            | .forallE _ dom body bi =>
-              if bi.isInstImplicit then
-                let argIsProof ←
-                  try
-                    isProof arg
-                  catch _ =>
-                    pure false
-                unless argIsProof do
-                  let domIsDec ←
-                    try
-                      forallTelescopeReducing dom fun _ b => do
-                        return (← whnf b).isAppOf ``Decidable
-                    catch _ =>
-                      pure false
-                  unless domIsDec do
-                    let (subRes, ngen') ←
-                      if exprOnlyUsesEnv refEnv lctx dom then
-                        isExemptOrSubsingleton refEnv lctx #[] (← getNGen) dom
-                      else
-                        pure (Except.ok false, ← getNGen)
-                    setNGen ngen'
-                    let isSub := match subRes with | .ok true => true | _ => false
-                    unless isSub do
-                      unless ← isLegitUnregisteredInstance refEnv registeredInsts lctx
-                          hasAbstractTypeVar arg do
-                        return false
-              curType := body.instantiate1 arg
-            | _ => break
-          return true
-        else
-          let env ← getEnv
-          if let some (.defnInfo d) := env.find? c then
-            if let some k := pureProjLamDepth d.value then
-              if h : 0 < k ∧ args.size = k then
-                let recv := args[k - 1]'(by omega)
-                if hasAbstractTypeVar then
-                  if let .fvar id := recv then
-                    if let some (.cdecl ..) := lctx.find? id then
-                      return true
-                return ← isLegitUnregisteredInstance refEnv registeredInsts lctx
-                  hasAbstractTypeVar recv
-          return false
-      | _ => return false
-  | _ => return false
-
 /-- Weak-head reduce expressions that still reference file-local constants or `let` bindings,
 unfolding file-local definitions, auxiliary recursors (`Nat.brecOn`), imported `abbrev`s
 (`Prod.fst`), and core `Init` combinators (`Function.const`, `id`, `ite`, `dite`), while
@@ -444,8 +354,7 @@ private partial def whnfLocal (fileBaseEnv : Environment) (e : Expr) : MetaM Exp
           d.safety == .safe &&
             (!fileBaseEnv.contains c
               || isAuxRecursor env c
-              || d.hints == .abbrev
-              || transparentInitCombinators.contains c)
+              || d.hints == .abbrev)
         if mayUnfold then
           let unfolded := mkAppN (d.value.instantiateLevelParams d.levelParams lvls) args
           return ← whnfLocal fileBaseEnv unfolded
@@ -528,8 +437,15 @@ private partial def abstractLocalIndicesGo (fileBaseEnv refEnv : Environment)
         if !allowSortAbstraction && (← returnsSort normTy) then
           pure none
         else
-          -- Replace occurrences of `e`'s type with abstracted binder types if needed
-          let mut closedTy := normTy
+          -- In Pass 2 (`allowSortAbstraction := true`), recursively abstract local types inside
+          -- `normTy` (e.g. `mySub : Subsemiring (Tag → ℕ)` → `Subsemiring (_auditTag → ℕ)` and
+          -- `MyPred1 : (Tag → ℕ) → Prop` → `(_auditTag → ℕ) → Prop`).
+          let absNormTy ←
+            if allowSortAbstraction then
+              abstractLocalIndicesGo fileBaseEnv refEnv true lctxRef substRef memoRef tempBinders normTy
+            else
+              pure normTy
+          let mut closedTy := absNormTy
           for tb in depBinders.reverse do
             closedTy := Expr.forallE tb.userName tb.absDomain (closedTy.abstract #[mkFVar tb.fvarId]) tb.bi
           pure (some closedTy)
@@ -676,6 +592,166 @@ private structure RefCtx where
   lctx : LocalContext := {}
   localInsts : LocalInstances := #[]
 
+/-- Bottom-up reduction of non-`refEnv` subexpressions via `Kernel.whnf`, keeping a reduced
+subexpression ONLY when reduction completely eliminates all non-`refEnv` constants (e.g.
+`List.headD [Nat] Dummy` → `Nat`, `Option.elim (some Nat) Dummy id` → `Nat`, `ite True Nat Tag` → `Nat`,
+`OrderDual (List.headD [Nat] Dummy)` → `OrderDual Nat`, `List (List.headD [Nat] Dummy)` → `List Nat`),
+while leaving semireducible type synonyms over local types (`Matrix Tag Tag ℕ`, `OrderDual (Fin w.n)`)
+untouched because `Tag`/`w` does not vanish. -/
+private partial def reduceEliminableLocalArgs (replayedEnv refEnv : Environment)
+    (refLCtx fullLCtx : LocalContext) (e : Expr) : Expr :=
+  if exprOnlyUsesEnv refEnv refLCtx e then
+    e
+  else
+    let e' :=
+      match e with
+      | .mdata m inner =>
+        .mdata m (reduceEliminableLocalArgs replayedEnv refEnv refLCtx fullLCtx inner)
+      | .proj s i struct =>
+        .proj s i (reduceEliminableLocalArgs replayedEnv refEnv refLCtx fullLCtx struct)
+      | .forallE n d b bi =>
+        if !b.hasLooseBVars then
+          .forallE n
+            (reduceEliminableLocalArgs replayedEnv refEnv refLCtx fullLCtx d)
+            (reduceEliminableLocalArgs replayedEnv refEnv refLCtx fullLCtx b)
+            bi
+        else
+          e
+      | .app .. =>
+        e.withApp fun fn args =>
+          let fn' := reduceEliminableLocalArgs replayedEnv refEnv refLCtx fullLCtx fn
+          let args' := args.map (reduceEliminableLocalArgs replayedEnv refEnv refLCtx fullLCtx)
+          mkAppN fn' args'
+      | _ => e
+    if exprOnlyUsesEnv refEnv refLCtx e' then
+      e'
+    else
+      match Kernel.whnf replayedEnv fullLCtx e' with
+      | .ok reduced =>
+        if exprOnlyUsesEnv refEnv refLCtx reduced then reduced else e'
+      | .error _ => e'
+
+/-- Whether `dom` is an imported class applied directly to a bare file-local type (not in
+`refEnv`), e.g. `BEq Tag`, `DecidableEq Tag`, `Fintype Tag` (as opposed to `BEq (List Tag)`). -/
+private def isClassOnBareLocalType (refEnv : Environment) (lctx : LocalContext) (dom : Expr) : Bool :=
+  dom.withApp fun _ args =>
+    args.any fun a =>
+      match a.getAppFn with
+      | .const c _ => !refEnv.contains c
+      | .fvar id => !lctx.contains id
+      | _ => false
+
+/-- Check whether `e` is a legitimate unregistered instance expression:
+- A class-typed or `instImplicit` `.cdecl` free variable (e.g. `[MyAlgebra α]` or `(toAdd : Add α)`)
+- A structure projection of a legitimate class binder (or, when `hasAbstractTypeVar` is `true`,
+  a direct / exact-arity projection of a `.cdecl` structure parameter such as `MyHolder.inst`)
+- A registered global/scoped instance combinator in `refEnv` whose non-`Prop`, non-`Decidable`,
+  non-`Subsingleton`, non-bare-local-type `instImplicit` arguments are recursively legitimate. -/
+private partial def isLegitUnregisteredInstance (fileBaseEnv replayedEnv refEnv : Environment)
+    (registeredInsts : Std.HashSet Name) (refLCtx lctx : LocalContext)
+    (hasAbstractTypeVar : Bool) (e : Expr) : MetaM Bool := do
+  match e with
+  | .mdata _ inner =>
+    isLegitUnregisteredInstance fileBaseEnv replayedEnv refEnv registeredInsts refLCtx lctx
+      hasAbstractTypeVar inner
+  | .fvar id =>
+    match lctx.find? id with
+    | some (.cdecl _ _ _ ty bi _) =>
+      if bi.isInstImplicit then
+        return true
+      match (← whnf ty).getAppFn with
+      | .const c _ => return isClass refEnv c
+      | _ => return false
+    | _ => return false
+  | .proj _ _ struct =>
+    if hasAbstractTypeVar then
+      if let .fvar id := struct then
+        if let some (.cdecl ..) := lctx.find? id then
+          return true
+    isLegitUnregisteredInstance fileBaseEnv replayedEnv refEnv registeredInsts refLCtx lctx
+      hasAbstractTypeVar struct
+  | .const c _ =>
+    return registeredInsts.contains c
+  | .app .. =>
+    e.withApp fun fn args => do
+      match fn with
+      | .fvar id =>
+        isLegitUnregisteredInstance fileBaseEnv replayedEnv refEnv registeredInsts refLCtx lctx
+          hasAbstractTypeVar (.fvar id)
+      | .const c _ =>
+        if registeredInsts.contains c then
+          let fnType? ←
+            try
+              some <$> inferType fn
+            catch _ =>
+              pure none
+          let some fnType := fnType? | return false
+          let mut curType := fnType
+          for arg in args do
+            curType ← whnf curType
+            match curType with
+            | .forallE _ dom body bi =>
+              if bi.isInstImplicit then
+                let argIsProof ←
+                  try
+                    isProof arg
+                  catch _ =>
+                    pure false
+                unless argIsProof do
+                  let domIsDec ←
+                    try
+                      forallTelescopeReducing dom fun _ b => do
+                        return (← whnf b).isAppOf ``Decidable
+                    catch _ =>
+                      pure false
+                  unless domIsDec do
+                    -- Normalize local aliases inside `dom` before checking bare local types,
+                    -- so `One N` (`N := Nat`) or `BEq MyListTag` (`MyListTag := List Tag`)
+                    -- is never mistaken for a bare local type like `DecidableEq Tag`.
+                    let domNorm ← normalizeLocalExpr fileBaseEnv dom
+                    let domRed := reduceEliminableLocalArgs replayedEnv refEnv refLCtx lctx domNorm
+                    unless isClassOnBareLocalType refEnv lctx domRed do
+                      let (subRes, ngen') ←
+                        if exprOnlyUsesEnv refEnv lctx domRed then
+                          isExemptOrSubsingleton refEnv lctx #[] (← getNGen) domRed
+                        else
+                          pure (Except.ok false, ← getNGen)
+                      setNGen ngen'
+                      let isSub := match subRes with | .ok true => true | _ => false
+                      unless isSub do
+                        unless ← isLegitUnregisteredInstance fileBaseEnv replayedEnv refEnv
+                            registeredInsts refLCtx lctx hasAbstractTypeVar arg do
+                          return false
+              curType := body.instantiate1 arg
+            | _ => break
+          return true
+        else
+          let env ← getEnv
+          if let some (.defnInfo d) := env.find? c then
+            if let some k := pureProjLamDepth d.value then
+              if h : 0 < k ∧ args.size = k then
+                let recv := args[k - 1]'(by omega)
+                if hasAbstractTypeVar then
+                  if let .fvar id := recv then
+                    if let some (.cdecl ..) := lctx.find? id then
+                      return true
+                return ← isLegitUnregisteredInstance fileBaseEnv replayedEnv refEnv
+                  registeredInsts refLCtx lctx hasAbstractTypeVar recv
+          return false
+      | _ => return false
+  | _ => return false
+
+/-- Whether any direct argument of `workInstTy` is a bare abstracted local FVar from `subst`
+(e.g. `OfNat _auditTy 1` for a user-defined `MyUnit`, as opposed to `BEq (List _auditTy)` or
+`OfNat (Matrix _auditTy _auditTy ℕ) 1` where every carrier is headed by an imported constructor). -/
+private def hasBareAbstractedArg (subst : Array (FVarId × Expr)) (workInstTy : Expr) : Bool :=
+  let substIds : Std.HashSet FVarId := subst.foldl (init := {}) fun s (fv, _) => s.insert fv
+  workInstTy.withApp fun _ args =>
+    args.any fun a =>
+      match a with
+      | .fvar id => substIds.contains id
+      | _ => false
+
 /-- Check a single instance argument `arg : instTy` against a clean reference environment `ref`.
 Returns `some issue` if a mismatch, unexpected orphan instance, or inconclusive error occurs. -/
 private def checkInstanceAgainstRef (declName : Name) (fileBaseEnv replayedEnv : Environment)
@@ -683,11 +759,12 @@ private def checkInstanceAgainstRef (declName : Name) (fileBaseEnv replayedEnv :
     (fullLCtx : LocalContext) (fullLocalInsts : LocalInstances)
     (instTy arg : Expr) : MetaM (Option AuditIssue) := do
   -- Pass 0: Before unfolding file-local defs, try value-only abstraction on raw `instTy` so
-  -- local definitions of imported non-`Sort` types (like `mySub : Subsemiring ℕ` inside
-  -- `OfNat (SetLike.coe mySub) 1`) are abstracted directly without losing their `Subsemiring` structure.
-  let preAbs? : Option (Expr × LocalContext × Array (FVarId × Expr)) ←
+  -- local definitions of imported non-`Sort` types (like `mySub : Subsemiring ℕ` or
+  -- `mySub : Subsemiring (Tag → ℕ)` inside `OfNat (SetLike.coe mySub) 1`) are abstracted
+  -- directly without losing their `Subsemiring` structure.
+  let preAbs? : Option (Expr × LocalContext × Array (FVarId × Expr) × Bool) ←
     if exprOnlyUsesEnv ref.env ref.lctx instTy then
-      pure (some (instTy, ref.lctx, #[]))
+      pure (some (instTy, ref.lctx, #[], false))
     else
       match instTy.getAppFn with
       | .const c _ =>
@@ -695,34 +772,49 @@ private def checkInstanceAgainstRef (declName : Name) (fileBaseEnv replayedEnv :
           let (absTy0, absLCtx0, absSubst0) ←
             abstractLocalIndices fileBaseEnv ref.env ref.lctx (allowSortAbstraction := false) instTy
           if exprOnlyUsesEnv ref.env absLCtx0 absTy0 then
-            pure (some (absTy0, absLCtx0, absSubst0))
+            pure (some (absTy0, absLCtx0, absSubst0, false))
           else
-            pure none
+            -- Pass 0b: if `instTy` has imported carriers (not a bare local alias like `OfNat N 1`)
+            -- and Sort+value abstraction directly synthesizes a canonical instance (e.g.
+            -- `OfNat (SetLike.coe (mySub : Subsemiring (Tag → ℕ))) 1`), use it before unfolding `mySub`.
+            let (absTy0b, absLCtx0b, absSubst0b) ←
+              abstractLocalIndices fileBaseEnv ref.env ref.lctx (allowSortAbstraction := true) instTy
+            if exprOnlyUsesEnv ref.env absLCtx0b absTy0b && !hasBareAbstractedArg absSubst0b absTy0b then
+              let (probeRes, ngen') ← trySynthInstance ref.env absLCtx0b ref.localInsts (← getNGen) absTy0b
+              setNGen ngen'
+              match probeRes with
+              | .ok (some _) => pure (some (absTy0b, absLCtx0b, absSubst0b, true))
+              | _ => pure none
+            else
+              pure none
         else
           pure none
       | _ => pure none
 
   let (displayInstTy, workInstTy, workLCtx, subst, abstractedSorts) ←
     match preAbs? with
-    | some (ty0, lctx0, subst0) =>
-      pure (instTy, ty0, lctx0, subst0, false)
+    | some (ty0, lctx0, subst0, absSorts0) =>
+      pure (instTy, ty0, lctx0, subst0, absSorts0)
     | none =>
       let normInstTy ← normalizeLocalExpr fileBaseEnv instTy
-      if exprOnlyUsesEnv ref.env ref.lctx normInstTy then
-        pure (normInstTy, normInstTy, ref.lctx, #[], false)
+      -- Reduce eliminable imported combinator computations (e.g. `List.headD [Nat] Dummy` → `Nat`)
+      -- without unfolding semireducible type synonyms whose local parameters do not vanish.
+      let reducedInstTy := reduceEliminableLocalArgs replayedEnv ref.env ref.lctx fullLCtx normInstTy
+      if exprOnlyUsesEnv ref.env ref.lctx reducedInstTy then
+        pure (reducedInstTy, reducedInstTy, ref.lctx, #[], false)
       else
-        match normInstTy.getAppFn with
+        match reducedInstTy.getAppFn with
         | .const c _ =>
           if ref.env.contains c then
             let (absTy1, absLCtx1, absSubst1) ←
-              abstractLocalIndices fileBaseEnv ref.env ref.lctx (allowSortAbstraction := false) normInstTy
+              abstractLocalIndices fileBaseEnv ref.env ref.lctx (allowSortAbstraction := false) reducedInstTy
             if exprOnlyUsesEnv ref.env absLCtx1 absTy1 then
-              pure (normInstTy, absTy1, absLCtx1, absSubst1, false)
+              pure (reducedInstTy, absTy1, absLCtx1, absSubst1, false)
             else
               let (absTy2, absLCtx2, absSubst2) ←
-                abstractLocalIndices fileBaseEnv ref.env ref.lctx (allowSortAbstraction := true) normInstTy
+                abstractLocalIndices fileBaseEnv ref.env ref.lctx (allowSortAbstraction := true) reducedInstTy
               if exprOnlyUsesEnv ref.env absLCtx2 absTy2 then
-                pure (normInstTy, absTy2, absLCtx2, absSubst2, true)
+                pure (reducedInstTy, absTy2, absLCtx2, absSubst2, true)
               else
                 return none
           else
@@ -747,14 +839,22 @@ private def checkInstanceAgainstRef (declName : Name) (fileBaseEnv replayedEnv :
   | .error err =>
     return some (.inconclusiveCheck declName s!"instance synthesis failed in reference environment: {err}")
   | .ok none =>
-    if ref.isInitOnly || abstractedSorts then
+    if ref.isInitOnly then
+      return none
+    -- In Pass 2 (`abstractedSorts = true`), allow custom user instances directly on a bare
+    -- local type (e.g. `OfNat MyUnit 1` → `OfNat _auditTy 1`, `BEq Tag`, `Fintype Tag`).
+    -- However, when every carrier argument is headed by an imported type constructor/synonym
+    -- (e.g. `BEq (List Tag)`, `OfNat (Matrix Tag Tag ℕ) 1`, `Inter (Finset Tag)`), still
+    -- require `arg` to be a registered imported instance combinator (blocking local overrides).
+    if abstractedSorts && hasBareAbstractedArg subst workInstTy then
       return none
     let hasAbstractTypeVar := exprDependsOnTypeVarCDecl fullLCtx workInstTy
     if allowAbstractStructPacking
         && hasAbstractTypeVar
         && (← isPureCDeclPacking replayedEnv ref.env ref.registeredInsts fullLCtx arg) then
       return none
-    if ← isLegitUnregisteredInstance ref.env ref.registeredInsts fullLCtx hasAbstractTypeVar arg then
+    if ← isLegitUnregisteredInstance fileBaseEnv replayedEnv ref.env ref.registeredInsts
+        ref.lctx fullLCtx hasAbstractTypeVar arg then
       return none
     let classStr ← formatExpr replayedEnv fullLCtx fullLocalInsts (← getNGen) displayInstTy (explicit := false)
     let actualStr ← formatExpr replayedEnv fullLCtx fullLocalInsts (← getNGen) arg (explicit := true)
@@ -881,7 +981,7 @@ private def checkInstanceSite (declName : Name) (fileBaseEnv replayedEnv : Envir
 unapplied parameter binders so partially applied constructors with remaining index binders
 (like `@OfNat.mk Nat : (n : Nat) → Nat → OfNat Nat n`) are also caught. -/
 private def checkPartialClassCtor (declName : Name) (fileBaseEnv replayedEnv : Environment)
-    (refs : Array RefCtx) (allowAbstractStructPacking : Bool)
+    (refs : Array RefCtx)
     (e : Expr) (acc : IO.Ref (Array AuditIssue)) : MetaM Unit := do
   let some refBase := refs[0]? | return ()
   let eTy? ←
@@ -906,13 +1006,9 @@ private def checkPartialClassCtor (declName : Name) (fileBaseEnv replayedEnv : E
         pushIssueUnique acc (.inconclusiveCheck declName s!"failed checking partial class ctor target: {err}")
       | .ok true => pure ()
       | .ok false =>
-        let hasAbstractTypeVar := exprDependsOnTypeVarCDecl (← getLCtx) normTarget
-        if allowAbstractStructPacking && hasAbstractTypeVar then
-          pure ()
-        else
-          let classStr ← formatExpr replayedEnv (← getLCtx) (← getLocalInstances) (← getNGen) normTarget (explicit := false)
-          let actualStr ← formatExpr replayedEnv outerLCtx outerLocalInsts (← getNGen) e (explicit := true)
-          pushIssueUnique acc (.unexpectedInstanceForImportedTypes declName classStr actualStr)
+        let classStr ← formatExpr replayedEnv (← getLCtx) (← getLocalInstances) (← getNGen) normTarget (explicit := false)
+        let actualStr ← formatExpr replayedEnv outerLCtx outerLocalInsts (← getNGen) e (explicit := true)
+        pushIssueUnique acc (.unexpectedInstanceForImportedTypes declName classStr actualStr)
 
 /-- Walk `e` inside `MetaM` on `replayedEnv`, checking:
 1. Every `instImplicit` argument AND every explicit argument whose domain is an imported typeclass
@@ -938,7 +1034,7 @@ private partial def scanExpr (declName : Name) (fileBaseEnv replayedEnv : Enviro
       checkPrivateConst declName replayedEnv c acc
     if let some (.ctorInfo ci) := fileBaseEnv.find? c then
       if ci.induct != ``Setoid && isClass fileBaseEnv ci.induct then
-        checkPartialClassCtor declName fileBaseEnv replayedEnv refs allowAbstractStructPacking e acc
+        checkPartialClassCtor declName fileBaseEnv replayedEnv refs e acc
   | .forallE n d b bi =>
     scanExpr declName fileBaseEnv replayedEnv refs checkPrivate allowAbstractStructPacking d acc
     withLocalDecl n bi d fun fvar => do
@@ -1003,7 +1099,7 @@ private partial def scanExpr (declName : Name) (fileBaseEnv replayedEnv : Enviro
         if let some (.ctorInfo ci) := fileBaseEnv.find? c then
           if ci.induct != ``Setoid && isClass fileBaseEnv ci.induct then
             if args.size < ci.numParams + ci.numFields then
-              checkPartialClassCtor declName fileBaseEnv replayedEnv refs allowAbstractStructPacking e acc
+              checkPartialClassCtor declName fileBaseEnv replayedEnv refs e acc
             else
               let eTy? ←
                 try

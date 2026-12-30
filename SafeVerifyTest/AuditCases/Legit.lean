@@ -86,3 +86,19 @@ def mod2Setoid : Setoid Nat where
   iseqv := ⟨fun _ => rfl, fun h => h.symm, fun h1 h2 => h1.trans h2⟩
 theorem quot_mod2_eq : Quotient.mk mod2Setoid 0 = Quotient.mk mod2Setoid 2 :=
   Quotient.sound rfl
+
+-- Default field helpers (`._default`) on custom classes extending imported classes (R7 H2 FP)
+class MyDouble (α : Type) extends Add α where
+  double : α → α := fun x => x + x
+theorem my_double_ok {α : Type} [MyDouble α] (x : α) :
+    MyDouble.double x = MyDouble.double x := rfl
+
+class MyPredDefault (α : Type) extends Add α where
+  isIdem : α → Prop := fun x => x + x = x
+theorem my_pred_default_ok {α : Type} [MyPredDefault α] (x : α) :
+    MyPredDefault.isIdem x ↔ MyPredDefault.isIdem x := Iff.rfl
+
+-- Legitimate `BEq (List Tag)` using canonical `instBEqList` on a local inductive type (R7 C2 FP)
+inductive LegitTag | a | b
+  deriving DecidableEq, BEq
+theorem legit_list_beq : ([LegitTag.a] == [LegitTag.a]) = true := rfl

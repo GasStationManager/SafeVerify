@@ -48,3 +48,15 @@ class MyModule (R M : Type*) [CommRing R] extends AddCommGroup M, Module R M whe
   extra : M
 theorem my_mod_smul {R M : Type*} [CommRing R] [MyModule R M] (r : R) (m : M) :
     r • (m + m) = r • m + r • m := smul_add r m m
+
+-- Diamond `class ... extends` with custom non-`to*` parent projection names (R7 M1 FP)
+class MyCustomMod (R M : Type*) [CommRing R] extends
+    myGrp : AddCommGroup M, myMod : Module R M where
+  extra : M
+theorem my_custom_mod_smul {R M : Type*} [CommRing R] [MyCustomMod R M] (r : R) (m : M) :
+    r • (m + m) = r • m + r • m := smul_add r m m
+
+-- Legitimate `Finset.inter` on a local `Fintype` and `OrderDual` over eliminable local arg
+theorem finset_inter_tag (s : Finset SynTag) : s ∩ s = s := Finset.inter_self s
+theorem legit_order_dual_headd (w : SynWrap) (x : OrderDual (Fin (List.headD [2] w.n))) :
+    x ≤ x := le_rfl

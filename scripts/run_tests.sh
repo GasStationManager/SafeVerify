@@ -100,14 +100,17 @@ run_audit_test() {
             return 1
         fi
     elif [ -n "$expected_pattern" ]; then
-        if ! grep -q "$expected_pattern" "$json_file" "$err_file" 2>/dev/null; then
-            echo -e "  ${RED}✗ FAILED${NC}: Expected pattern '$expected_pattern' not found in audit output"
-            cat "$err_file" 2>/dev/null || true
-            cat "$json_file" 2>/dev/null || true
-            rm -f "$json_file" "$err_file"
-            FAILED=$((FAILED + 1))
-            return 1
-        fi
+        IFS=',' read -r -a patterns <<< "$expected_pattern"
+        for pat in "${patterns[@]}"; do
+            if ! grep -q "$pat" "$json_file" "$err_file" 2>/dev/null; then
+                echo -e "  ${RED}✗ FAILED${NC}: Expected pattern '$pat' not found in audit output"
+                cat "$err_file" 2>/dev/null || true
+                cat "$json_file" 2>/dev/null || true
+                rm -f "$json_file" "$err_file"
+                FAILED=$((FAILED + 1))
+                return 1
+            fi
+        done
     fi
 
     rm -f "$json_file" "$err_file"
@@ -237,16 +240,20 @@ main() {
         "ProjAliasOfNat|fail|nonCanonicalInstance|" \
         "MatchAliasOfNat|fail|nonCanonicalInstance|" \
         "CombinatorAlias|fail|nonCanonicalInstance|" \
+        "ListHeadDAlias|fail|nonCanonicalInstance,pwn_headd,pwn_arr_getd,pwn_opt_elim,pwn_nested_headd|" \
+        "ListBeqOverride|fail|unexpectedInstanceForImportedTypes,list_beq_always_true|" \
         "AppliedHeadAlias|fail|nonCanonicalInstance|" \
         "HolderProjOverride|fail|nonCanonicalInstance|" \
         "FlatCtorSpoof|fail|nonCanonicalInstance|" \
         "StructHelperSpoof|fail|unexpectedInstanceForImportedTypes|" \
+        "StructToMkBypass|fail|unexpectedInstanceForImportedTypes,S.toMk,S.toAdd|" \
         "HigherOrderComp|fail|nonCanonicalInstance|" \
-        "PartialClassCtor|fail|nonCanonicalInstance|" \
+        "PartialClassCtor|fail|nonCanonicalInstance,mkNatOfNat,mkOne,fakeOne|" \
         "PolyTypeOverride|fail|nonCanonicalInstance|" \
         "PolyMathlibOverride|fail|nonCanonicalInstance|" \
-        "TypeSynonymOverride|fail|nonCanonicalInstance|" \
-        "SubsemiringOverride|fail|nonCanonicalInstance|" \
+        "TypeSynonymOverride|fail|nonCanonicalInstance,id_matrix_off_diag_eq_one,dual_zero_lt_one|" \
+        "SubsemiringOverride|fail|nonCanonicalInstance,one_lt_zero,zero_eq_one,one_plus_one_eq_zero|" \
+        "SubsemiringTagOverride|fail|nonCanonicalInstance,eta_sub_lt,subsemiring_tag_zero_eq_one,mat_mul_zero,finset_inter_empty|" \
         "DefBodySpoof|fail|nonCanonicalInstance|" \
         "PrivateStructSpec|fail|nonCanonicalInstance|" \
         "InternalNameBypass|fail|nonCanonicalInstance|" \
