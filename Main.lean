@@ -383,20 +383,8 @@ def settingsFromParsed (p : Parsed) : SafeVerify.Settings where
   jsonOutputPath := p.flag? "save" |>.map (·.as! System.FilePath)
   allowDisproofs := p.hasFlag "disproofs"
 
-/--
-Takes two olean files, and checks whether the second file
-implements the theorems and definitions specified in the first file.
-First file (the target) may contain theorem / function signature with sorry in their bodies;
-the second file is expected to fill them.
-Uses Environment.replay to defend against manipulation of environment.
-Checks the second file's theorems to make sure they only use the three standard axioms.
--/
-def runMain (p : Parsed) : IO UInt32 := do
-  initSearchPath (← findSysroot)
-  IO.eprintln s!"Currently running on Lean v{Lean.versionString}"
-
-  -- Create settings from CLI arguments
-  let settings := settingsFromParsed p
+/-- Run SafeVerify two-file verification using the given `Settings`. -/
+def runTwoFileCheck (settings : SafeVerify.Settings) : IO UInt32 := do
   IO.eprintln s!"Running SafeVerify on target file: {settings.targetFile} and submission file: {settings.submissionFile}."
 
   -- Import superset check: submission must import everything the target does
@@ -454,6 +442,86 @@ def runMain (p : Parsed) : IO UInt32 := do
     IO.eprintln "SafeVerify check passed."
   return 0
 
+/--
+Takes two olean files, and checks whether the second file
+implements the theorems and definitions specified in the first file.
+First file (the target) may contain theorem / function signature with sorry in their bodies;
+the second file is expected to fill them.
+Uses Environment.replay to defend against manipulation of environment.
+Checks the second file's theorems to make sure they only use the three standard axioms.
+-/
+def runMain (p : Parsed) : IO UInt32 := do
+  initSearchPath (← findSysroot)
+  IO.eprintln s!"Currently running on Lean v{Lean.versionString}"
+  runTwoFileCheck (settingsFromParsed p)
+
+/--
+Single-file 1-to-2 statement round-trip check:
+1. Replays `submission.olean` and pretty-prints its public theorem statements in a clean
+   `loadExts := false` environment (stripping local/scoped/private instances and custom notations).
+2. Writes and compiles a synthetic clean `Target.lean` with only the file's imports and those
+   `theorem ... := sorry` statements.
+3. Runs SafeVerify's standard two-file verification comparing `(Target.olean, submission.olean)`.
+-/
+def runCheck (p : Parsed) : IO UInt32 := do
+  initSearchPath (← findSysroot)
+  IO.eprintln s!"Currently running on Lean v{Lean.versionString}"
+
+  let submissionFile := p.positionalArg! "submission" |>.as! System.FilePath
+  let verbose := p.hasFlag "verbose"
+  let emitTarget? := p.flag? "emit-target" |>.map (·.as! System.FilePath)
+  let filterTheorems? :=
+    p.flag? "theorems" |>.map fun f =>
+      (f.as! String).splitOn "," |>.filter (!·.isEmpty) |>.map (fun s => s.trimAscii.toString.toName) |>.toArray
+
+  IO.eprintln s!"Generating clean target statements from: {submissionFile}"
+  let (targetSrc, theoremNames) ← generateCleanTargetSource submissionFile filterTheorems?
+  IO.eprintln s!"Extracted {theoremNames.size} public theorem statement(s) for round-trip verification."
+  if verbose then
+    IO.eprintln "--- Generated clean target ---"
+    IO.eprintln targetSrc
+    IO.eprintln "------------------------------"
+
+  let runId ← IO.rand 0 1000000000
+  let tmpDir := System.FilePath.mk s!"/tmp/safe_verify_rt_{runId}"
+  IO.FS.createDirAll tmpDir
+  let targetLean := emitTarget?.getD (tmpDir / "CleanTarget.lean")
+  let targetOlean := tmpDir / "CleanTarget.olean"
+  try
+    IO.FS.writeFile targetLean targetSrc
+    if let some outPath := emitTarget? then
+      IO.eprintln s!"Wrote generated clean target to: {outPath}"
+    compileCleanTarget targetLean targetOlean verbose
+    let settings : SafeVerify.Settings := {
+      targetFile := targetOlean
+      submissionFile := submissionFile
+      disallowPartial := p.hasFlag "disallow-partial"
+      verbose := verbose
+      allowedAxioms := #[`propext, `Quot.sound, `Classical.choice]
+      jsonOutputPath := p.flag? "save" |>.map (·.as! System.FilePath)
+      allowDisproofs := false
+    }
+    runTwoFileCheck settings
+  finally
+    try
+      IO.FS.removeDirAll tmpDir
+    catch _ =>
+      pure ()
+
+def checkCmd : Cmd := `[Cli|
+  check VIA runCheck;
+  "Check a single .olean by synthesizing a clean Target.lean from its public theorem statements and running two-file SafeVerify."
+  FLAGS:
+    "disallow-partial"; "Disallow partial definitions"
+    v, "verbose"; "Show generated clean target and detailed mismatch information"
+    s, "save" : System.FilePath; "Save verification outcomes to a JSON file"
+    "emit-target" : System.FilePath; "Write the generated clean Target.lean to the given path"
+    "theorems" : String; "Comma-separated list of public theorem names to check (default: all)"
+
+  ARGS:
+    submission : System.FilePath; "The single .olean file to check"
+]
+
 /-- The main CLI interface for `SafeVerify`. This will be expanded as we add more
 functionalities.-/
 def mainCmd : Cmd := `[Cli|
@@ -468,6 +536,9 @@ def mainCmd : Cmd := `[Cli|
   ARGS:
     target : System.FilePath; "The target file"
     submission : System.FilePath; "The submission file"
+
+  SUBCOMMANDS:
+    checkCmd
 ]
 
 def main (args : List String) : IO UInt32 := do

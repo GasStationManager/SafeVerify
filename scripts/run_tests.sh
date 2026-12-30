@@ -62,6 +62,33 @@ run_test() {
     fi
 }
 
+# Function to run SafeVerify single-file 1-to-2 round-trip check
+run_check_test() {
+    local test_name="$1"
+    local submission_olean="$2"
+    local expected_result="$3"  # "pass" or "fail"
+    shift 3
+    local extra_flags=("$@")
+
+    echo "Running check test: $test_name (expecting: $expected_result)"
+
+    if lake exe safe_verify check "${extra_flags[@]}" "$submission_olean" >/dev/null 2>&1; then
+        actual_result="pass"
+    else
+        actual_result="fail"
+    fi
+
+    if [ "$actual_result" = "$expected_result" ]; then
+        echo -e "  ${GREEN}✓ PASSED${NC}: SafeVerify check $actual_result as expected"
+        PASSED=$((PASSED + 1))
+        return 0
+    else
+        echo -e "  ${RED}✗ FAILED${NC}: SafeVerify check $actual_result but expected $expected_result"
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+}
+
 # Cleanup function to remove generated olean files
 cleanup() {
     echo "Cleaning up generated olean files..."
@@ -91,6 +118,9 @@ main() {
     # Iterate through test directories
     for test_dir in "$TEST_DIR"/*/; do
         test_name=$(basename "$test_dir")
+        if [ "$test_name" = "RoundTripCases" ]; then
+            continue
+        fi
         target_file="$test_dir/Target.lean"
         
         if [ ! -f "$target_file" ]; then
@@ -157,7 +187,41 @@ main() {
         
         echo ""
     done
-    
+
+    # Single-file 1-to-2 round-trip check tests (`safe_verify check`)
+    echo "========================================="
+    echo "Single-File Round-Trip Check Tests"
+    echo "========================================="
+
+    rt_dir="$TEST_DIR/RoundTripCases"
+    for case_spec in \
+        "LegitCore|pass" \
+        "LegitMathlib|pass" \
+        "AddOverride|fail" \
+        "LtOverride|fail" \
+        "MathlibSpoof|fail" \
+        "PrivateLeak|fail"
+    do
+        IFS='|' read -r case_name case_expected <<< "$case_spec"
+        case_file="$rt_dir/$case_name.lean"
+        case_olean="$rt_dir/$case_name.olean"
+        if compile_lean "$case_file"; then
+            run_check_test "RoundTripCases/$case_name" "$case_olean" "$case_expected" || true
+        else
+            echo -e "${RED}Failed to compile $case_file${NC}"
+            SETUP_FAILED=1
+        fi
+    done
+
+    budden_olean="$TEST_DIR/SpoofedOfNat/Bad.olean"
+    if [ -f "$budden_olean" ]; then
+        run_check_test "SpoofedOfNat/Bad (check)" "$budden_olean" "fail" || true
+    else
+        echo -e "${RED}Expected $budden_olean to exist${NC}"
+        SETUP_FAILED=1
+    fi
+    echo ""
+
     # Cleanup
     cleanup
     
