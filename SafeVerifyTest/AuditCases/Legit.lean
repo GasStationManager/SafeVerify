@@ -48,3 +48,22 @@ def fib : Nat → Nat
   | 0 => 0
   | 1 => 1
   | n + 2 => fib n + fib (n + 1)
+
+-- Structure carrying `NeZero` and local `have : NeZero n` (R4 FP #5 regression)
+structure W where
+  n : Nat
+  hn : NeZero n
+instance (w : W) : NeZero w.n := w.hn
+theorem legit_fin_zero (w : W) : (0 : Fin w.n) = 0 := rfl
+
+def mkZero (n : Nat) (h : n ≠ 0) : Fin n := have : NeZero n := ⟨h⟩; 0
+theorem legit_have_nezero (n : Nat) (h : n ≠ 0) :
+    have : NeZero n := ⟨h⟩; (0 : Fin n) = ⟨0, Nat.pos_of_ne_zero h⟩ := rfl
+
+-- Multi-argument `termination_by` using `WellFoundedRelation` (R4 FP #7 regression)
+def ack : Nat → Nat → Nat
+  | 0, n => n + 1
+  | m + 1, 0 => ack m 1
+  | m + 1, n + 1 => ack m (ack (m + 1) n)
+termination_by m n => (m, n)
+theorem ack_0 (n : Nat) : ack 0 n = n + 1 := by simp [ack]

@@ -237,6 +237,10 @@ main() {
         "ProjAliasOfNat|fail|nonCanonicalInstance|" \
         "MatchAliasOfNat|fail|nonCanonicalInstance|" \
         "CombinatorAlias|fail|nonCanonicalInstance|" \
+        "AppliedHeadAlias|fail|nonCanonicalInstance|" \
+        "HolderProjOverride|fail|nonCanonicalInstance|" \
+        "FlatCtorSpoof|fail|nonCanonicalInstance|" \
+        "HigherOrderComp|fail|nonCanonicalInstance|" \
         "DefBodySpoof|fail|nonCanonicalInstance|" \
         "PrivateStructSpec|fail|nonCanonicalInstance|" \
         "InternalNameBypass|fail|nonCanonicalInstance|" \
