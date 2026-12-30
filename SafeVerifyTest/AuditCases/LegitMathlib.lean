@@ -72,3 +72,7 @@ theorem dual_bool_lt : OrderDual.toDual true < OrderDual.toDual false := Bool.fa
 theorem additive_nat_add (x y : Additive ℕ) : x + y = y + x := add_comm x y
 theorem mult_nat_one : (1 : Multiplicative ℕ) * 1 = 1 := mul_one 1
 theorem withbot_le (x : WithBot ℕ) : x ≤ x := le_rfl
+
+-- Legitimate subclass overriding an inherited Mathlib default field (R9 F4 FP)
+class MyMathlibGroup (G : Type*) extends Group G where
+  div := fun a b => a * b⁻¹

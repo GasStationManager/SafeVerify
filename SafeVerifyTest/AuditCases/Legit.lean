@@ -128,3 +128,15 @@ def useInhabited {α : Type} (x : α) : α :=
   letI : Inhabited α := ⟨x⟩
   default
 theorem useInhabited_eq {α : Type} (x : α) : useInhabited x = x := rfl
+
+-- Legitimate subclass overriding an inherited default field (R9 F4 FP)
+class BaseOp (α : Type) extends Add α where
+  double : α → α := fun x => x + x
+class SubOp (α : Type) extends BaseOp α where
+  double := fun x => x + x + x
+class LeftOp (α : Type) extends Add α where
+  op : α → α := fun x => x + x
+class RightOp (α : Type) extends Add α where
+  op : α → α := fun x => x + x
+class DiamondOp (α : Type) extends LeftOp α, RightOp α where
+  op := fun x => x + x + x

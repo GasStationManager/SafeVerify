@@ -244,14 +244,18 @@ main() {
         "ListBeqOverride|fail|unexpectedInstanceForImportedTypes,list_beq_always_true|" \
         "BareCarrierBypass|fail|unexpectedInstanceForImportedTypes,insert_eq_empty,insert_list_empty,mat_opaque_one,list_opaque_one|" \
         "TwoStepElimBypass|fail|nonCanonicalInstance,pwn_hid_prod_zero_eq_one,pwn_hid_prod_add_eq_zero,pwn_hid_prod_lt|" \
+        "CrossSynonymBypass|fail|unexpectedInstanceForImportedTypes,pwn_id_nat_lt,pwn_id_nat_add,pwn_pure_headd_zero_eq_one,pwn_pure_headd_add,pwn_pure_headd_lt,pwn_pure_opt_zero_eq_one,pwn_fuel17_add_eq_zero,pwn_local_elim_mat_zero_eq_one|" \
         "AppliedHeadAlias|fail|nonCanonicalInstance|" \
         "HolderProjOverride|fail|nonCanonicalInstance|" \
         "FlatCtorSpoof|fail|nonCanonicalInstance|" \
         "StructHelperSpoof|fail|unexpectedInstanceForImportedTypes|" \
         "StructToMkBypass|fail|unexpectedInstanceForImportedTypes,S.toMk,S.toAdd|" \
         "DefaultHelperBypass|fail|nonCanonicalInstance,zero_eq_one_default,add_eq_zero_default,pwn_eta_toadd,pwn_s_toone,pwn_genuine_default|" \
+        "IndirectHelperBypass|fail|unexpectedInstanceForImportedTypes,aliasDefault,pwn_id_default,pwn_let_default,Box.mk._flat_ctor,FakeS.pwnBox,FakeS.toBadAdd|" \
         "HigherOrderComp|fail|nonCanonicalInstance|" \
         "HigherOrderNonCtor|fail|nonCanonicalInstance,revOrd,pwn_direct_ord,revLT,pwn_direct_dual,pwn_direct_add,pwn_direct_one_eq_zero|" \
+        "IdWrapperHigherOrder|fail|nonCanonicalInstance,badOrdId,pwn_id_ord,pwn_id_lt,pwn_id_add,pwn_id_zero_eq_one|" \
+        "ImportedQuotientSpoof|fail|unexpectedInstanceForImportedTypes,pwn_imported_quot_zero_eq_one,pwn_quot_hadd,pwn_nat_equiv|" \
         "PartialClassCtor|fail|nonCanonicalInstance,mkNatOfNat,mkOne,fakeOne|" \
         "PolyTypeOverride|fail|nonCanonicalInstance|" \
         "PolyMathlibOverride|fail|nonCanonicalInstance|" \
