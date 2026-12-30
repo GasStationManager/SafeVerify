@@ -71,6 +71,23 @@ SafeVerify accepts the following command-line flags:
 - `--disallow-partial`: Disallow partial definitions. When enabled, any partial constant will cause SafeVerify to throw an error. This is useful for preventing infinite loops that could satisfy type requirements.
 - `-v, --verbose`: Enable verbose error messages. When enabled, SafeVerify will print detailed type information for mismatches, including expected vs. actual types, level parameters, and values.
 - `-s, --save <filepath>`: Save the verification output to a JSON file at the specified path. The JSON contains detailed information about each declaration checked.
+- `-d, --disproofs`: Allow disproof submissions (submission named `foo.disproof` proves `¬ foo`).
+- `--audit-target`: Also run statement-hygiene auditing on the target file itself (detecting non-canonical/overridden typeclass instances or non-`Prop` private constants in public declaration types).
+
+## Statement Audit Mode (`audit`)
+
+When verifying a **self-contained** `.olean` file without a separate trusted target file (or when reviewing a target specification), kernel replay alone only checks that each proof matches its elaborated kernel type — not that the statement means what `#check` makes it look like (for example, a hidden `OfNat Nat 1 := ⟨0⟩` instance can make `0 = 0` pretty-print as `0 = 1` with zero axioms).
+
+Use the `audit` subcommand to run replay, axiom checking, Nat literal validation, and statement-hygiene checks on a single `.olean` file:
+
+```bash
+lake exe safe_verify audit file.olean
+lake exe safe_verify audit --disallow-partial -s report.json file.olean
+```
+
+Statement-hygiene auditing checks every public declaration's type for:
+- **Non-canonical / overridden typeclass instances**: flags any non-`Prop`, non-`Subsingleton` typeclass instance argument (such as `OfNat`, `Add`, `LT`, etc.) that is not definitionally equal to the canonical instance synthesized from the clean imported environment (and clean `Init`).
+- **Private non-`Prop` constants in public types**: flags non-`Prop` `private` definitions or instances appearing in the type of a public declaration.
 
 **Example usage:**
 ```bash

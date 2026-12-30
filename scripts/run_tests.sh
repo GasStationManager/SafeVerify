@@ -62,6 +62,32 @@ run_test() {
     fi
 }
 
+# Function to run SafeVerify single-file audit and check expected outcome
+run_audit_test() {
+    local test_name="$1"
+    local olean_file="$2"
+    local expected_result="$3"  # "pass" or "fail"
+    local extra_flags="${4:-}"
+
+    echo "Running audit test: $test_name (expecting: $expected_result)"
+
+    if lake exe safe_verify audit $extra_flags "$olean_file" >/dev/null 2>&1; then
+        actual_result="pass"
+    else
+        actual_result="fail"
+    fi
+
+    if [ "$actual_result" = "$expected_result" ]; then
+        echo -e "  ${GREEN}✓ PASSED${NC}: SafeVerify audit $actual_result as expected"
+        PASSED=$((PASSED + 1))
+        return 0
+    else
+        echo -e "  ${RED}✗ FAILED${NC}: SafeVerify audit $actual_result but expected $expected_result"
+        FAILED=$((FAILED + 1))
+        return 1
+    fi
+}
+
 # Cleanup function to remove generated olean files
 cleanup() {
     echo "Cleaning up generated olean files..."
@@ -91,6 +117,9 @@ main() {
     # Iterate through test directories
     for test_dir in "$TEST_DIR"/*/; do
         test_name=$(basename "$test_dir")
+        if [ "$test_name" = "AuditCases" ]; then
+            continue
+        fi
         target_file="$test_dir/Target.lean"
         
         if [ ! -f "$target_file" ]; then
@@ -157,7 +186,47 @@ main() {
         
         echo ""
     done
-    
+
+    # Statement Audit Tests (`safe_verify audit` and `--audit-target`)
+    echo "========================================="
+    echo "Statement Audit Tests"
+    echo "========================================="
+
+    audit_dir="$TEST_DIR/AuditCases"
+    for case_spec in \
+        "Legit:pass" \
+        "PublicOfNatOverride:fail" \
+        "AddOverride:fail" \
+        "LtOverride:fail"
+    do
+        case_name="${case_spec%%:*}"
+        case_expected="${case_spec##*:}"
+        case_file="$audit_dir/$case_name.lean"
+        case_olean="$audit_dir/$case_name.olean"
+        if compile_lean "$case_file"; then
+            run_audit_test "AuditCases/$case_name" "$case_olean" "$case_expected" || true
+        else
+            echo -e "${RED}Failed to compile $case_file${NC}"
+            SETUP_FAILED=1
+        fi
+    done
+
+    # Audit Budden's 0 = 1 snippet (single-file audit and --audit-target self-check)
+    budden_olean="$TEST_DIR/SpoofedOfNat/Bad.olean"
+    if [ -f "$budden_olean" ]; then
+        run_audit_test "SpoofedOfNat/Bad (audit)" "$budden_olean" "fail" || true
+        run_test "SpoofedOfNat/Bad (--audit-target self)" "$budden_olean" "$budden_olean" "fail" "--audit-target" || true
+    fi
+
+    # Audit legitimate targets (Mathlib & core)
+    if [ -f "$TEST_DIR/OverwrittenTypeclass/Good.olean" ]; then
+        run_audit_test "OverwrittenTypeclass/Good (Mathlib audit)" "$TEST_DIR/OverwrittenTypeclass/Good.olean" "pass" || true
+    fi
+    if [ -f "$TEST_DIR/Thm/Target.olean" ] && [ -f "$TEST_DIR/Thm/Good.olean" ]; then
+        run_test "Thm/Good (--audit-target)" "$TEST_DIR/Thm/Target.olean" "$TEST_DIR/Thm/Good.olean" "pass" "--audit-target" || true
+    fi
+    echo ""
+
     # Cleanup
     cleanup
     

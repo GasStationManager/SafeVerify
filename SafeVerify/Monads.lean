@@ -22,6 +22,8 @@ structure Settings where
   jsonOutputPath : Option System.FilePath := none
   /-- Whether to allow disproof submissions (i.e. `foo.disproof` naming convention) -/
   allowDisproofs : Bool := false
+  /-- Whether to also run statement-hygiene audit on the target file -/
+  auditTarget : Bool := false
 deriving Inhabited
 
 /-- Parsed declarations from target and submission files, plus the target environment.
