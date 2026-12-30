@@ -1,3 +1,4 @@
+import SafeVerify.Audit
 import SafeVerify.Monads
 import SafeVerify.Printing
 import SafeVerify.Types
