@@ -67,3 +67,10 @@ def ack : Nat → Nat → Nat
   | m + 1, n + 1 => ack m (ack (m + 1) n)
 termination_by m n => (m, n)
 theorem ack_0 (n : Nat) : ack 0 n = n + 1 := by simp [ack]
+
+-- Structures carrying imported typeclass fields (R5 FP #2 regression)
+structure MyHolder (α : Type) where
+  inst : Add α
+structure AddWithTag (α : Type) extends Add α where
+  tag : Nat
+def useHolder {α : Type} (h : MyHolder α) : Add α := h.inst

@@ -240,7 +240,11 @@ main() {
         "AppliedHeadAlias|fail|nonCanonicalInstance|" \
         "HolderProjOverride|fail|nonCanonicalInstance|" \
         "FlatCtorSpoof|fail|nonCanonicalInstance|" \
+        "StructHelperSpoof|fail|unexpectedInstanceForImportedTypes|" \
         "HigherOrderComp|fail|nonCanonicalInstance|" \
+        "PartialClassCtor|fail|nonCanonicalInstance|" \
+        "PolyTypeOverride|fail|nonCanonicalInstance|" \
+        "PolyMathlibOverride|fail|nonCanonicalInstance|" \
         "DefBodySpoof|fail|nonCanonicalInstance|" \
         "PrivateStructSpec|fail|nonCanonicalInstance|" \
         "InternalNameBypass|fail|nonCanonicalInstance|" \
