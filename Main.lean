@@ -140,16 +140,17 @@ def sanitizeConstant : ConstantInfo → ConstantInfo
       value := rebuildExpr o.value }
   | ci => ci
 
-/-- Replays a lean file and outputs the declarations, the clean imported base environment,
-the replayed environment, and the module's imports. -/
-def replayFileDetailed (filePath : System.FilePath) (disallowPartial : Bool)
-    (loadExts : Bool := false) :
-    IO (HashMap Name Info × Environment × Environment × Array Import) := do
+/-- Replays a lean file on a clean `loadExts := false` base environment and outputs the
+declarations, the replayed environment, and the module data. -/
+def replayFileDetailed (filePath : System.FilePath) (disallowPartial : Bool) :
+    IO (HashMap Name Info × Environment × ModuleData) := do
   IO.eprintln s!"Replaying {filePath}"
   unless (← filePath.pathExists) do
     throw <| IO.userError s!"object file '{filePath}' does not exist"
   let (mod, _) ← readModuleData filePath
-  let baseEnv ← importModules mod.imports {} 0 (loadExts := loadExts)
+  if mod.isModule then
+    throw <| IO.userError s!"module-system artifact '{filePath}' (isModule=true) is not currently supported: public .olean omits private theorem bodies"
+  let baseEnv ← importModules mod.imports {} 0 (loadExts := false)
   IO.eprintln "Finished setting up the environment."
   let mut newConstants := {}
   for name in mod.constNames, ci in mod.constants do
@@ -172,13 +173,13 @@ def replayFileDetailed (filePath : System.FilePath) (disallowPartial : Bool)
         | _ => throw <| IO.userError s!"kernel verification failed for '{name}': inferred type does not match declared type"
       | .error _ =>
         throw <| IO.userError s!"kernel verification failed for '{name}': proof term rejected by kernel typechecker (possible unsafeCast or compacted-region corruption)"
-  return (processFileDeclarations env, baseEnv, env, mod.imports)
+  return (processFileDeclarations env, env, mod)
 
 /-- Replays a lean file and outputs a hashmap storing the `Info`s corresponding to
 the theorems and definitions in the file, together with the resulting environment. -/
 def replayFile (filePath : System.FilePath) (disallowPartial : Bool) :
     IO (HashMap Name Info × Environment) := do
-  let (decls, _, env, _) ← replayFileDetailed filePath disallowPartial
+  let (decls, env, _) ← replayFileDetailed filePath disallowPartial
   return (decls, env)
 
 /-- Replays the target (challenge) file and extracts declarations plus the environment.
@@ -196,34 +197,8 @@ def replaySolutions : ReaderT SafeVerify.Settings IO (HashMap Name Info) := do
 /-- Replay a file and return both the new-declaration HashMap AND the full Environment.
 Used for the submission so we can look up imported declarations as a fallback. -/
 def replayFileWithEnv (filePath : System.FilePath) (disallowPartial : Bool)
-    : IO (HashMap Name Info × Environment) := do
-  IO.eprintln s!"Replaying {filePath}"
-  unless (← filePath.pathExists) do
-    throw <| IO.userError s!"object file '{filePath}' does not exist"
-  let (mod, _) ← readModuleData filePath
-  let env ← importModules mod.imports {} 0
-  IO.eprintln "Finished setting up the environment."
-  let mut newConstants := {}
-  for name in mod.constNames, ci in mod.constants do
-    if ci.isUnsafe then
-      throw <| IO.userError s!"unsafe constant {name} detected"
-    if disallowPartial && ci.isPartial && !isCompilerUnsafeRecName name then
-      throw <| IO.userError s!"partial constant {name} detected"
-    newConstants := newConstants.insert name (sanitizeConstant ci)
-  let env ← env.replay newConstants
-  IO.eprintln s!"Finished replay. Found {newConstants.size} declarations."
-  for name in mod.constNames, ci in mod.constants do
-    if let .thmInfo t := ci then
-      let freshValue := rebuildExpr t.value
-      let freshType := rebuildExpr t.type
-      match Kernel.check env {} freshValue with
-      | .ok inferredType =>
-        match Kernel.isDefEq env {} inferredType freshType with
-        | .ok true => pure ()
-        | _ => throw <| IO.userError s!"kernel verification failed for '{name}': inferred type does not match declared type"
-      | .error _ =>
-        throw <| IO.userError s!"kernel verification failed for '{name}': proof term rejected by kernel typechecker (possible unsafeCast or compacted-region corruption)"
-  return (processFileDeclarations env, env)
+    : IO (HashMap Name Info × Environment) :=
+  replayFile filePath disallowPartial
 
 /-- Read module imports from an olean file without full replay. -/
 def readImports (filePath : System.FilePath) : IO (Array Import) := do
@@ -415,20 +390,22 @@ def runMain (p : Parsed) : IO UInt32 := do
 
   -- Replay files to get declarations (runs in ReaderT Settings IO)
   IO.eprintln "------------------"
-  let (targetDecls, targetBaseEnv, env, _) ←
-    replayFileDetailed settings.targetFile settings.disallowPartial (loadExts := settings.auditTarget)
+  let (targetDecls, env, _) ←
+    replayFileDetailed settings.targetFile settings.disallowPartial
   IO.eprintln "------------------"
   let (submissionDecls, submissionEnv) ← replayFileWithEnv settings.submissionFile settings.disallowPartial
 
   -- Optionally audit the target file itself for deceptive statement patterns
   let mut targetAuditIssues : Array AuditIssue := #[]
   if settings.auditTarget then
+    -- Load clean `Init` first (before any broader imports register extensions)
     let initEnv? ←
       if targetImports.size > 1 || targetImports.any (·.module != `Init) then
         some <$> importModules #[{ module := `Init }] {} 0 (loadExts := true)
       else
         pure none
-    let (issues, checkedCount) ← auditDeclarations targetBaseEnv env initEnv? targetDecls
+    let targetRefEnv ← importModules targetImports {} 0 (loadExts := true)
+    let (issues, checkedCount, _) ← auditDeclarations targetRefEnv env initEnv? targetDecls
     targetAuditIssues := issues
     IO.eprintln s!"Audited {checkedCount} public target declaration(s)."
     for issue in issues do
@@ -461,17 +438,28 @@ def runMain (p : Parsed) : IO UInt32 := do
   -- Run the main SafeVerify check (runs in ReaderT Settings (ReaderT Decls (StateT State IO)))
   let (_, finalState) ← (runSafeVerify.run settings |>.run decls |>.run {})
 
-  -- Save JSON output if requested (always, even on failure)
-  if let some jsonPath := settings.jsonOutputPath then
-    let jsonOutput := ToJson.toJson finalState.checkOutcomes.toArray
-    IO.FS.writeFile jsonPath (ToString.toString jsonOutput)
-
-  -- Check for failures: both check outcomes and axiom violations
+  -- Check for failures: check outcomes, axiom violations, and target audit issues
   let hasCheckFailures := finalState.checkOutcomes.any fun _ outcome =>
     outcome.failureMode.isSome
   let hasAxiomViolations := !finalState.axiomViolations.isEmpty
   let hasTargetAuditIssues := !targetAuditIssues.isEmpty
-  if hasCheckFailures || hasAxiomViolations || hasTargetAuditIssues then
+  let passed := !(hasCheckFailures || hasAxiomViolations || hasTargetAuditIssues)
+
+  -- Save JSON output if requested (always, even on failure)
+  if let some jsonPath := settings.jsonOutputPath then
+    let jsonOutput :=
+      if settings.auditTarget then
+        Json.mkObj [
+          ("passed", toJson passed),
+          ("outcomes", toJson finalState.checkOutcomes.toArray),
+          ("axiomViolations", toJson finalState.axiomViolations),
+          ("targetAuditIssues", toJson targetAuditIssues)
+        ]
+      else
+        ToJson.toJson finalState.checkOutcomes.toArray
+    IO.FS.writeFile jsonPath (ToString.toString jsonOutput)
+
+  if !passed then
     let nonVerboseMsg :=
       " For more diagnostic information about failures, run safe_verify with the -v (or --verbose) flag."
     throw <| IO.userError s!"SafeVerify check failed.{if !settings.verbose then nonVerboseMsg else ""}"
@@ -501,42 +489,51 @@ def runAudit (p : Parsed) : IO UInt32 := do
     throw <| IO.userError s!"File '{filePath}' does not import Init. Refusing to audit a prelude-based file."
 
   IO.eprintln "------------------"
-  let (decls, baseEnv, replayedEnv, _) ←
-    replayFileDetailed filePath disallowPartial (loadExts := true)
+  let (decls, replayedEnv, mod) ←
+    replayFileDetailed filePath disallowPartial
   IO.eprintln "------------------"
 
   -- Validate Nat literals across all declarations in the file
   validateNewDefinitionNatLiterals {} decls
 
-  -- Check for disallowed axioms
+  -- Check for disallowed axioms (including standalone `axiom` declarations in the file)
   let mut axiomViolations : Array (Name × Array Name) := #[]
+  for ci in mod.constants do
+    if let .axiomInfo a := ci then
+      if a.name ∉ allowedAxioms then
+        IO.eprintln s!"{a.name} is a disallowed axiom declaration."
+        axiomViolations := axiomViolations.push (a.name, #[a.name])
   for (n, info) in decls do
     if !checkAxioms info allowedAxioms then
       let disallowed := info.axioms.filter (· ∉ allowedAxioms)
       IO.eprintln s!"{n} used disallowed axioms. {info.axioms}"
       axiomViolations := axiomViolations.push (n, disallowed)
 
-  -- Also load clean `Init` if the file imports additional modules, to detect cross-file
-  -- overrides of core `Init` typeclass instances (e.g., `OfNat Nat`, `Add Nat`).
+  -- Load clean `Init` first (before broader imports register extensions), then load the
+  -- imported reference environment with extensions enabled for canonical instance synthesis.
   let initEnv? ←
     if imports.size > 1 || imports.any (·.module != `Init) then
       some <$> importModules #[{ module := `Init }] {} 0 (loadExts := true)
     else
       pure none
+  let refBaseEnv ← importModules imports {} 0 (loadExts := true)
 
-  let (statementIssues, checkedCount) ← auditDeclarations baseEnv replayedEnv initEnv? decls
+  let (statementIssues, checkedCount, publicTheorems) ←
+    auditDeclarations refBaseEnv replayedEnv initEnv? decls
   IO.eprintln s!"Audited {checkedCount} public declaration(s)."
   if verbose then
-    for (_, info) in decls do
-      if isAuditablePublicDecl info.constInfo then
-        IO.eprintln s!"  [{info.constInfo.kind}] {info.constInfo.name} (axioms: {info.axioms})"
+    for thm in publicTheorems do
+      IO.eprintln s!"  [theorem] {thm.name} : {thm.type} (axioms: {thm.axioms})"
   for issue in statementIssues do
     IO.eprintln s!"Found statement issue in {filePath}:\n  {issue}"
   IO.eprintln "------------------"
 
+  let passed := axiomViolations.isEmpty && statementIssues.isEmpty
   let report : AuditReport := {
     file := filePath.toString
+    passed := passed
     checkedDeclarations := checkedCount
+    publicTheorems := publicTheorems
     axiomViolations := axiomViolations
     statementIssues := statementIssues
   }
@@ -544,7 +541,7 @@ def runAudit (p : Parsed) : IO UInt32 := do
   if let some jsonPath := jsonOutputPath then
     IO.FS.writeFile jsonPath (ToString.toString (ToJson.toJson report))
 
-  if !axiomViolations.isEmpty || !statementIssues.isEmpty then
+  if !passed then
     throw <| IO.userError s!"SafeVerify audit failed ({axiomViolations.size} axiom violation(s), {statementIssues.size} statement issue(s))."
   else
     IO.eprintln "SafeVerify audit passed."
@@ -572,7 +569,7 @@ def mainCmd : Cmd := `[Cli|
     "disallow-partial"; "Disallow partial definitions"
     v, "verbose"; "Enable verbose error messages showing detailed type information"
     s, "save" : System.FilePath; "Save output to a JSON file"
-    d, "disproofs"; "Allow disproof submissions (submission named foo.disproof proves foo)"
+    d, "disproofs"; "Allow disproof submissions (submission named foo.disproof proves negated foo)"
     "audit-target"; "Also run statement-hygiene audit on the target file"
 
   ARGS:

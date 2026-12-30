@@ -71,8 +71,8 @@ SafeVerify accepts the following command-line flags:
 - `--disallow-partial`: Disallow partial definitions. When enabled, any partial constant will cause SafeVerify to throw an error. This is useful for preventing infinite loops that could satisfy type requirements.
 - `-v, --verbose`: Enable verbose error messages. When enabled, SafeVerify will print detailed type information for mismatches, including expected vs. actual types, level parameters, and values.
 - `-s, --save <filepath>`: Save the verification output to a JSON file at the specified path. The JSON contains detailed information about each declaration checked.
-- `-d, --disproofs`: Allow disproof submissions (submission named `foo.disproof` proves `¬ foo`).
-- `--audit-target`: Also run statement-hygiene auditing on the target file itself (detecting non-canonical/overridden typeclass instances or non-`Prop` private constants in public declaration types).
+- `-d, --disproofs`: Allow disproof submissions (submission named `foo.disproof` proves the negated form of `foo` produced by `SafeVerify`'s negation transform).
+- `--audit-target`: Also run statement-hygiene auditing on the target file itself (detecting non-canonical/overridden typeclass instances, unexpected orphan instances on imported core types, or non-`Prop` private constants in public declaration types). When combined with `--save`, writes a JSON object `{ "passed", "outcomes", "axiomViolations", "targetAuditIssues" }`.
 
 ## Statement Audit Mode (`audit`)
 
@@ -82,12 +82,21 @@ Use the `audit` subcommand to run replay, axiom checking, Nat literal validation
 
 ```bash
 lake exe safe_verify audit file.olean
-lake exe safe_verify audit --disallow-partial -s report.json file.olean
+lake exe safe_verify audit --disallow-partial -v -s report.json file.olean
 ```
 
-Statement-hygiene auditing checks every public declaration's type for:
-- **Non-canonical / overridden typeclass instances**: flags any non-`Prop`, non-`Subsingleton` typeclass instance argument (such as `OfNat`, `Add`, `LT`, etc.) that is not definitionally equal to the canonical instance synthesized from the clean imported environment (and clean `Init`).
-- **Private non-`Prop` constants in public types**: flags non-`Prop` `private` definitions or instances appearing in the type of a public declaration.
+Statement-hygiene auditing checks non-private declarations' types for:
+- **Non-canonical / overridden typeclass instances (`nonCanonicalInstance`)**: unfolds transparent non-imported aliases (e.g., `abbrev N := Nat`) and flags any non-`Prop`, non-`Decidable`, non-`Subsingleton` typeclass instance argument that is not kernel-`isDefEq` to the canonical instance synthesized from the clean imported environment (and clean `Init`).
+- **Unexpected orphan instances for notation-backed core classes (`unexpectedInstanceForImportedTypes`)**: flags fabricated instances for notation-backed core classes (`OfNat`, `HAdd`, `HMul`, `LT`, `LE`, etc.) on imported carrier types that have no canonical instance in the imported environment (e.g. `HAdd Nat Nat Int`).
+- **Private non-`Prop` constants in public types (`privateInPublicType`)**: flags non-`Prop` `private` definitions or instances appearing in mathematically relevant (non-proof) subtrees of a public declaration's type.
+- **Fail-closed inconclusive checks (`inconclusiveCheck`)**: internal, kernel, or heartbeat/recursion errors during auditing fail the audit instead of passing silently.
+
+With `-s report.json`, `audit` writes an `AuditReport` JSON object containing `file`, `passed`, `checkedDeclarations`, `publicTheorems` (clean-environment renderings of public theorem types, without custom notations/unexpanders defined by the audited file), `axiomViolations`, and `statementIssues`.
+
+### Scope & Limitations of `audit`
+- **Trusted imports & sandboxing**: `audit` and `--audit-target` load imported environment extensions (`loadExts := true`) to synthesize canonical instances from imports. Run auditing against trusted imports / inside a sandbox (default two-file mode without `--audit-target` does not load extensions).
+- **Lean `module` system**: Artifacts compiled with Lean 4's `module` header (`isModule = true`, where public `.olean` files export theorem placeholders as axioms) are explicitly rejected rather than silently skipped.
+- **Custom notation / semantic review**: `audit` renders public theorem types in the replayed environment (without the file's custom notations), so custom-notation counterfeits like `infix " = " => bogus` print as `bogus 0 1`, not `0 = 1`. However, `audit` is a hygiene check, not a substitute for comparing against an independently trusted target specification in two-file mode.
 
 **Example usage:**
 ```bash
