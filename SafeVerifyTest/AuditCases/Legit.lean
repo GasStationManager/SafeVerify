@@ -74,3 +74,15 @@ structure MyHolder (α : Type) where
 structure AddWithTag (α : Type) extends Add α where
   tag : Nat
 def useHolder {α : Type} (h : MyHolder α) : Add α := h.inst
+
+-- Local `inferInstance` class-returning defs & explicit `Setoid` for `Quotient` (R6 H1 & H3)
+def idAdd [Add Nat] : Add Nat := inferInstance
+def haddFromLocal [Add Nat] : HAdd Nat Nat Nat := inferInstance
+def polyHAdd {α : Type} [Add α] : HAdd α α α := inferInstance
+def finOfNat (n : Nat) [NeZero n] : OfNat (Fin n) 0 := inferInstance
+
+def mod2Setoid : Setoid Nat where
+  r a b := a % 2 = b % 2
+  iseqv := ⟨fun _ => rfl, fun h => h.symm, fun h1 h2 => h1.trans h2⟩
+theorem quot_mod2_eq : Quotient.mk mod2Setoid 0 = Quotient.mk mod2Setoid 2 :=
+  Quotient.sound rfl

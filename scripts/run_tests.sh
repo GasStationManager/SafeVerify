@@ -245,6 +245,8 @@ main() {
         "PartialClassCtor|fail|nonCanonicalInstance|" \
         "PolyTypeOverride|fail|nonCanonicalInstance|" \
         "PolyMathlibOverride|fail|nonCanonicalInstance|" \
+        "TypeSynonymOverride|fail|nonCanonicalInstance|" \
+        "SubsemiringOverride|fail|nonCanonicalInstance|" \
         "DefBodySpoof|fail|nonCanonicalInstance|" \
         "PrivateStructSpec|fail|nonCanonicalInstance|" \
         "InternalNameBypass|fail|nonCanonicalInstance|" \
@@ -265,7 +267,8 @@ main() {
         case_olean="$audit_dir/$case_name.olean"
         if compile_lean "$case_file"; then
             if [ -n "$case_flags" ]; then
-                run_audit_test "AuditCases/$case_name" "$case_olean" "$case_expected" "$case_pattern" "$case_flags" || true
+                read -r -a flag_arr <<< "$case_flags"
+                run_audit_test "AuditCases/$case_name" "$case_olean" "$case_expected" "$case_pattern" "${flag_arr[@]}" || true
             else
                 run_audit_test "AuditCases/$case_name" "$case_olean" "$case_expected" "$case_pattern" || true
             fi
