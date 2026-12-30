@@ -41,11 +41,12 @@ run_test() {
     local target_olean="$2"
     local submission_olean="$3"
     local expected_result="$4"  # "pass" or "fail"
-    local extra_flags="${5:-}"   # optional extra flags (e.g. "--disproofs")
+    shift 4
+    local extra_flags=("$@")
 
     echo "Running test: $test_name (expecting: $expected_result)"
 
-    if lake exe safe_verify $extra_flags "$target_olean" "$submission_olean" >/dev/null 2>&1; then
+    if lake exe safe_verify "${extra_flags[@]}" "$target_olean" "$submission_olean" >/dev/null 2>&1; then
         actual_result="pass"
     else
         actual_result="fail"
@@ -68,14 +69,15 @@ run_audit_test() {
     local olean_file="$2"
     local expected_result="$3"   # "pass" or "fail"
     local expected_pattern="${4:-}"  # required substring in JSON report or stderr
-    local extra_flags="${5:-}"
+    shift 4 2>/dev/null || shift $#
+    local extra_flags=("$@")
     local json_file="${olean_file%.olean}.audit.json"
     local err_file="${olean_file%.olean}.audit.err"
 
     rm -f "$json_file" "$err_file"
     echo "Running audit test: $test_name (expecting: $expected_result)"
 
-    if lake exe safe_verify audit $extra_flags -s "$json_file" "$olean_file" > /dev/null 2> "$err_file"; then
+    if lake exe safe_verify audit "${extra_flags[@]}" -s "$json_file" "$olean_file" > /dev/null 2> "$err_file"; then
         actual_result="pass"
     else
         actual_result="fail"
@@ -234,14 +236,18 @@ main() {
         "AliasAdd|fail|nonCanonicalInstance|" \
         "ProjAliasOfNat|fail|nonCanonicalInstance|" \
         "MatchAliasOfNat|fail|nonCanonicalInstance|" \
+        "CombinatorAlias|fail|nonCanonicalInstance|" \
         "DefBodySpoof|fail|nonCanonicalInstance|" \
+        "PrivateStructSpec|fail|nonCanonicalInstance|" \
         "InternalNameBypass|fail|nonCanonicalInstance|" \
         "PrivateInternalName|fail|privateInPublicType|" \
         "UnsafeRecThm|fail|nonCanonicalInstance|" \
         "UnsafeRecPartial|fail|partial constant|--disallow-partial" \
         "HeteroHAdd|fail|unexpectedInstanceForImportedTypes|" \
         "OrphanCoreClass|fail|unexpectedInstanceForImportedTypes|" \
+        "AdvancedOrphans|fail|unexpectedInstanceForImportedTypes|" \
         "DepIndexOverride|fail|nonCanonicalInstance|" \
+        "DepFinSucc|fail|nonCanonicalInstance|" \
         "MathlibSpoof|fail|nonCanonicalInstance|" \
         "LocalLetOfNat|fail|nonCanonicalInstance|" \
         "ModuleUnsupported|fail|module-system artifact|"
@@ -250,7 +256,11 @@ main() {
         case_file="$audit_dir/$case_name.lean"
         case_olean="$audit_dir/$case_name.olean"
         if compile_lean "$case_file"; then
-            run_audit_test "AuditCases/$case_name" "$case_olean" "$case_expected" "$case_pattern" "$case_flags" || true
+            if [ -n "$case_flags" ]; then
+                run_audit_test "AuditCases/$case_name" "$case_olean" "$case_expected" "$case_pattern" "$case_flags" || true
+            else
+                run_audit_test "AuditCases/$case_name" "$case_olean" "$case_expected" "$case_pattern" || true
+            fi
         else
             echo -e "${RED}Failed to compile $case_file${NC}"
             SETUP_FAILED=1
@@ -270,7 +280,7 @@ main() {
         run_audit_test "SpoofedOfNat/Bad (audit)" "$budden_olean" "fail" "nonCanonicalInstance" || true
         budden_json="$TEST_DIR/SpoofedOfNat/Bad.audit.json"
         rm -f "$budden_json"
-        run_test "SpoofedOfNat/Bad (--audit-target self)" "$budden_olean" "$budden_olean" "fail" "--audit-target -s $budden_json" || true
+        run_test "SpoofedOfNat/Bad (--audit-target self)" "$budden_olean" "$budden_olean" "fail" "--audit-target" "-s" "$budden_json" || true
         if grep -q '"passed": false' "$budden_json" 2>/dev/null && grep -q 'nonCanonicalInstance' "$budden_json" 2>/dev/null; then
             echo -e "  ${GREEN}✓ PASSED${NC}: --audit-target JSON report records passed=false and nonCanonicalInstance"
             PASSED=$((PASSED + 1))

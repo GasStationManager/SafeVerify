@@ -22,13 +22,6 @@ def processFileDeclarations (env : Environment) : HashMap Name Info := Id.run do
       out := out.insert ci.name ⟨ci, s.axioms⟩
   return out
 
-/-- Lean generates auxiliary `_unsafe_rec` runtime shims for ordinary accepted
-recursive definitions. These are compiler artifacts, not evidence that the user
-wrote `partial`. -/
-def isCompilerUnsafeRecName : Name → Bool
-  | .str _ s => s == "_unsafe_rec"
-  | _ => false
-
 /-- Check if an Info uses only allowed axioms -/
 def checkAxioms (info : Info) (allowedAxioms : Array Name) : Bool := Id.run do
   for a in info.axioms do
