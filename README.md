@@ -72,6 +72,23 @@ SafeVerify accepts the following command-line flags:
 - `-v, --verbose`: Enable verbose error messages. When enabled, SafeVerify will print detailed type information for mismatches, including expected vs. actual types, level parameters, and values.
 - `-s, --save <filepath>`: Save the verification output to a JSON file at the specified path. The JSON contains detailed information about each declaration checked.
 
+## Single-File 1-to-2 Statement Round-Trip Check (`check`)
+
+When checking a **standalone** `.olean` file without a pre-written `Target.olean`, kernel replay alone does not verify that a theorem's elaborated kernel type matches what it looks like to a reader (for example, a hidden local `OfNat Nat 1 := ⟨0⟩` instance can make `0 = 0` pretty-print as `0 = 1` with zero axioms).
+
+`safe_verify check` converts a single-file check into a standard two-file SafeVerify check:
+1. Replays `submission.olean` in a clean `loadExts := false` environment and pretty-prints each public theorem statement (omitting implicit/instance arguments so typeclass instances are not copied verbatim).
+2. Synthesizes a clean `Target.lean` containing only the file's imports and those `theorem ... := sorry` statements, and compiles it into `Target.olean`.
+3. Runs SafeVerify's standard two-file verification comparing `(Target.olean, submission.olean)`.
+
+```bash
+lake exe safe_verify check submission.olean
+lake exe safe_verify check -v --emit-target CleanTarget.lean submission.olean
+lake exe safe_verify check --theorems separation,separation.identity submission.olean
+```
+
+If any theorem used a spoofed local/scoped/private typeclass instance (`OfNat`, `Add`, `LT`, etc.), custom notation, or private/local definition in its statement, either clean target re-elaboration fails or SafeVerify's two-file `equivThm` check rejects the mismatch. Note that this mode is intended for standalone theorems whose statements depend only on imported declarations (files defining custom public specification `def`s should still use two-file mode with a reviewed `Target.lean`).
+
 **Example usage:**
 ```bash
 # Run with verbose output
